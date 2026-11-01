@@ -271,4 +271,13 @@ export const en: Record<string, string> = {
   'ui.model.result.approx': 'This is an approximation of the model, not a copy: layout, colours and sections come close without being identical. Check every line before sending.',
   'ui.model.result.local': "Without a key your text is kept word for word: sections were put in the model's order and its look applied. Rename or shorten sections in the editor.",
   'ui.model.result.narrow': 'The two columns show on a wider screen and in the PDF.',
+  'search.reason.remoteUnknown': "Remote work not stated",
+  'search.reason.rateUnknown': "Rate not stated",
+  'search.reason.capSalaried': "Salaried job, not a contract",
+  'search.reason.capNoRemote': "No remote work",
+  'search.reason.capRateBelowFloor': "Rate below your floor",
+  'search.decision.apply': "Apply",
+  'search.decision.consider': "Consider",
+  'search.decision.research': "Look into",
+  'search.decision.pass': "Pass",
 };

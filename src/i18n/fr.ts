@@ -271,4 +271,13 @@ export const fr: Record<string, string> = {
   'ui.model.result.approx': "C'est une approximation du modèle, pas une copie : disposition, couleurs et sections s'en rapprochent sans être identiques. Relisez chaque ligne avant d'envoyer.",
   'ui.model.result.local': "Sans clé, votre texte est gardé mot pour mot : les sections ont été rangées dans l'ordre du modèle et son apparence appliquée. Renommez ou raccourcissez les sections dans l'éditeur.",
   'ui.model.result.narrow': 'Les deux colonnes apparaissent sur un écran plus large et dans le PDF.',
+  'search.reason.remoteUnknown': "Télétravail non précisé",
+  'search.reason.rateUnknown': "Tarif non précisé",
+  'search.reason.capSalaried': "Poste salarié, pas de la mission",
+  'search.reason.capNoRemote': "Pas de télétravail",
+  'search.reason.capRateBelowFloor': "Tarif sous votre plancher",
+  'search.decision.apply': "Postuler",
+  'search.decision.consider': "À considérer",
+  'search.decision.research': "À étudier",
+  'search.decision.pass': "Passer",
 };
