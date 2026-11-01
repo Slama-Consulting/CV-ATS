@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { countPlaceholders, renderMarkdown } from '../../src/ui/markdown';
+import { MAX_DOC_CELLS, MAX_TABLE_CELLS, MAX_TABLE_COLS, countPlaceholders, renderMarkdown } from '../../src/ui/markdown';
 
 const ALLOWED = new Set(['DIV', 'H1', 'H2', 'H3', 'H4', 'P', 'STRONG', 'EM', 'UL', 'OL', 'LI', 'BR', 'MARK', 'HR']);
 
@@ -165,10 +165,10 @@ describe('pipe tables', () => {
     expect(rows(el)).toEqual([['x | y', 'z']]);
   });
 
-  it('pads short rows and cuts long ones to the header width', () => {
+  it('keeps short rows as they are (no padding) and cuts long ones to the header width', () => {
     const el = renderMarkdown('| a | b | c |\n|---|---|---|\n| 1 |\n| 1 | 2 | 3 | 4 | 5 |');
     expect(rows(el)).toEqual([
-      ['1', '', ''],
+      ['1'],
       ['1', '2', '3'],
     ]);
   });
@@ -196,5 +196,107 @@ describe('pipe tables', () => {
   it('a table inside a report still has its headings around it', () => {
     const el = renderMarkdown('## B. Correspondance\n\n| Exigence | Match |\n|---|---|\n| Kotlin | fort |\n\n## C. Niveau');
     expect(Array.from(el.children).map((c) => c.tagName)).toEqual(['H2', 'DIV', 'H2']);
+  });
+});
+
+describe('pipe tables: caps against DOM amplification', () => {
+  const count = (el: HTMLElement) => ({
+    th: el.querySelectorAll('th').length,
+    td: el.querySelectorAll('td').length,
+    tr: el.querySelectorAll('tr').length,
+    table: el.querySelectorAll('table').length,
+  });
+  function timed(md: string): { el: HTMLElement; ms: number } {
+    const t0 = performance.now();
+    const el = renderMarkdown(md);
+    return { el, ms: performance.now() - t0 };
+  }
+  const cellsOf = (c: ReturnType<typeof count>) => c.th + c.td;
+
+  it('exposes the caps', () => {
+    expect([MAX_TABLE_COLS, MAX_TABLE_CELLS, MAX_DOC_CELLS]).toEqual([20, 2000, 5000]);
+  });
+
+  it('(a) 15 000 columns then 10 000 tiny rows (about 60 KB): not a table, no cell at all', () => {
+    const cols = 15000;
+    const header = '|' + 'a|'.repeat(cols);
+    const rule = '|' + '-|'.repeat(cols);
+    const md = [header, rule, ...Array.from({ length: 10000 }, () => '|x|')].join('\n');
+    expect(md.length).toBeGreaterThan(60000);
+    const { el, ms } = timed(md);
+    expect(count(el)).toEqual({ th: 0, td: 0, tr: 0, table: 0 });
+    expect(el.textContent).toContain('x|');
+    expect(ms).toBeLessThan(1500);
+  });
+
+  it('a header one column too wide is a paragraph, 20 columns is a table', () => {
+    const table = (n: number) => [`|${'h|'.repeat(n)}`, `|${'-|'.repeat(n)}`, `|${'c|'.repeat(n)}`].join('\n');
+    expect(count(renderMarkdown(table(MAX_TABLE_COLS + 1)))).toEqual({ th: 0, td: 0, tr: 0, table: 0 });
+    expect(count(renderMarkdown(table(MAX_TABLE_COLS)))).toEqual({ th: 20, td: 20, tr: 2, table: 1 });
+  });
+
+  it('(b) 30 000 one-column rows: the table stops at the cell cap, the rest is paragraphs', () => {
+    const md = ['|h|', '|-|', ...Array.from({ length: 30000 }, () => '|x|')].join('\n');
+    expect(md.length).toBeGreaterThan(60000 - 1);
+    const { el, ms } = timed(md);
+    const c = count(el);
+    expect(c.th).toBe(1);
+    expect(c.td).toBe(MAX_TABLE_CELLS - 1);
+    expect(cellsOf(c)).toBeLessThanOrEqual(MAX_TABLE_CELLS);
+    expect(c.tr).toBe(MAX_TABLE_CELLS); // the header row and the body rows
+    expect(c.table).toBe(1);
+    expect(el.querySelector('p')).not.toBeNull();
+    expect(ms).toBeLessThan(1500);
+  });
+
+  it('(c) a 20-column header with 3 000 rows: at most 2 000 cells, rows are whole until the cap', () => {
+    const row = '|' + 'x|'.repeat(20);
+    const md = ['|' + 'h|'.repeat(20), '|' + '-|'.repeat(20), ...Array.from({ length: 3000 }, () => row)].join('\n');
+    const { el, ms } = timed(md);
+    const c = count(el);
+    expect(cellsOf(c)).toBeLessThanOrEqual(MAX_TABLE_CELLS);
+    expect(c.th).toBe(20);
+    expect(c.td).toBe(1980); // 99 whole rows of 20 cells: the next row would pass 2 000
+    expect(c.tr).toBe(100);
+    expect(ms).toBeLessThan(1500);
+  });
+
+  it('(d) thousands of tiny one-row tables back to back: the document stops at 5 000 cells', () => {
+    const one = '|h|\n|-|\n|x|\n';
+    const md = Array.from({ length: 12000 }, () => one).join('\n');
+    const { el, ms } = timed(md);
+    const c = count(el);
+    expect(cellsOf(c)).toBe(MAX_DOC_CELLS);
+    expect(c.table).toBe(MAX_DOC_CELLS / 2);
+    expect(c.tr).toBe(MAX_DOC_CELLS);
+    expect(el.querySelector('p')).not.toBeNull(); // the tables after the cap are paragraphs
+    expect(ms).toBeLessThan(1500);
+  });
+
+  it('the document cap also cuts a table in the middle: three big tables give exactly 5 000 cells', () => {
+    const big = ['|h|', '|-|', ...Array.from({ length: 3000 }, () => '|x|')].join('\n');
+    const { el, ms } = timed([big, big, big].join('\n\n'));
+    const c = count(el);
+    expect(c.table).toBe(3);
+    expect(cellsOf(c)).toBe(MAX_DOC_CELLS);
+    expect(c.th).toBe(3);
+    expect(c.tr).toBe(MAX_DOC_CELLS);
+    expect(el.querySelector('p')).not.toBeNull();
+    expect(ms).toBeLessThan(1500);
+  });
+
+  it('wide rows below the caps stay linear: 100 000 characters of 20-column rows', () => {
+    const row = '|' + 'ab|'.repeat(20);
+    const md = ['|' + 'h|'.repeat(20), '|' + '-|'.repeat(20), ...Array.from({ length: 1500 }, () => row)].join('\n');
+    const { el, ms } = timed(md);
+    expect(cellsOf(count(el))).toBeLessThanOrEqual(MAX_TABLE_CELLS);
+    expect(ms).toBeLessThan(1500);
+  });
+
+  it('a very long row is cut without being read to the end into cells', () => {
+    const md = ['|a|b|', '|-|-|', '|1|2|' + '3|'.repeat(50000)].join('\n');
+    const { el, ms } = timed(md);
+    expect(el.querySelectorAll('tbody td')).toHaveLength(2);
+    expect(ms).toBeLessThan(1500);
   });
 });

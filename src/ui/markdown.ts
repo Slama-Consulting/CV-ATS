@@ -62,18 +62,29 @@ const RULE = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const BULLET = /^\s*[-*+]\s+(.*)$/;
 const NUMBERED = /^\s*\d{1,3}[.)]\s+(.*)$/;
 
+// Caps against DOM amplification (the text is untrusted: model output, pasted text, CV):
+// a table has at most MAX_TABLE_COLS columns (a wider header/alignment pair is not a table, the
+// lines stay paragraphs), at most MAX_TABLE_CELLS cells in all (further rows end the table and
+// stay paragraphs), and a whole document at most MAX_DOC_CELLS table cells (further tables stay
+// paragraphs). Short rows are NOT padded: each created cell comes from the input, so the work
+// and the DOM stay linear in the size of the text.
+export const MAX_TABLE_COLS = 20;
+export const MAX_TABLE_CELLS = 2000;
+export const MAX_DOC_CELLS = 5000;
+
 /**
  * The cells of a pipe-table row, or null when the line has no pipe. A leading and a trailing
- * pipe are optional; `\|` is a literal pipe inside a cell.
+ * pipe are optional; `\|` is a literal pipe inside a cell. Reading stops after `max` + 1 cells:
+ * a longer row comes back with max + 1 entries (the caller cuts it or refuses it).
  */
-function tableCells(line: string): string[] | null {
+function tableCells(line: string, max: number = MAX_TABLE_COLS): string[] | null {
   const trimmed = line.trim();
   if (!trimmed.includes('|') || trimmed.startsWith('>')) return null;
   let body = trimmed.startsWith('|') ? trimmed.slice(1) : trimmed;
   if (body.endsWith('|') && !body.endsWith('\\|')) body = body.slice(0, -1);
   const cells: string[] = [];
   let cur = '';
-  for (let i = 0; i < body.length; i++) {
+  for (let i = 0; i < body.length && cells.length <= max; i++) {
     const c = body[i];
     if (c === '\\' && body[i + 1] === '|') {
       cur += '|';
@@ -85,7 +96,7 @@ function tableCells(line: string): string[] | null {
       cur += c;
     }
   }
-  cells.push(cur.trim());
+  if (cells.length <= max) cells.push(cur.trim());
   return cells;
 }
 
@@ -96,7 +107,14 @@ function isTableStart(header: string, align: string | undefined): boolean {
   if (align === undefined) return false;
   const head = tableCells(header);
   const rule = tableCells(align);
-  return !!head && !!rule && head.some((c) => c !== '') && rule.length === head.length && rule.every((c) => ALIGN_CELL.test(c));
+  return (
+    !!head &&
+    !!rule &&
+    head.length <= MAX_TABLE_COLS &&
+    head.some((c) => c !== '') &&
+    rule.length === head.length &&
+    rule.every((c) => ALIGN_CELL.test(c))
+  );
 }
 
 export function renderMarkdown(md: string, doc: Document = document): HTMLElement {
@@ -128,6 +146,7 @@ export function renderMarkdown(md: string, doc: Document = document): HTMLElemen
   };
 
   const lines = md.replace(/\r\n?/g, '\n').split('\n');
+  let docCells = 0;
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
     const line = raw.replace(/\s+$/, '');
@@ -136,10 +155,12 @@ export function renderMarkdown(md: string, doc: Document = document): HTMLElemen
       continue;
     }
     let m: RegExpExecArray | null;
-    if (isTableStart(line, lines[i + 1])) {
+    if (docCells + (tableCells(line)?.length ?? 0) <= MAX_DOC_CELLS && isTableStart(line, lines[i + 1])) {
       close();
       const head = tableCells(line)!;
       const width = head.length;
+      let tableCount = width;
+      docCells += width;
       const table = doc.createElement('table');
       const thead = doc.createElement('thead');
       const hr = doc.createElement('tr');
@@ -153,13 +174,17 @@ export function renderMarkdown(md: string, doc: Document = document): HTMLElemen
       const tbody = doc.createElement('tbody');
       i += 2; // the header and the alignment row
       for (; i < lines.length; i++) {
-        const cells = lines[i].trim() ? tableCells(lines[i]) : null;
+        const cells = lines[i].trim() ? tableCells(lines[i], width) : null;
         if (!cells) break;
+        // Ragged rows: only the cells present, cut to the header width.
+        const n = Math.min(cells.length, width);
+        if (tableCount + n > MAX_TABLE_CELLS || docCells + n > MAX_DOC_CELLS) break; // the rest stays paragraphs
+        tableCount += n;
+        docCells += n;
         const tr = doc.createElement('tr');
-        // Ragged rows: padded with empty cells, or cut, to the header width.
-        for (let k = 0; k < width; k++) {
+        for (let k = 0; k < n; k++) {
           const td = doc.createElement('td');
-          td.append(...inline(doc, cells[k] ?? ''));
+          td.append(...inline(doc, cells[k]));
           tr.appendChild(td);
         }
         tbody.appendChild(tr);
