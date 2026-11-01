@@ -14,10 +14,11 @@ function fakeClient(reply: unknown | Error) {
 
 const PASTE = [
   'Développeur Android Kotlin — Acme — Paris',
-  'Freelance, télétravail partiel, 400-450 €/j',
+  'Freelance, télétravail partiel, 2 jours sur site, 400-450 €/j',
   '',
   'Tech Lead Android  chez   Globex',
   'CDI 55k€ remote',
+  'Lien : https://example.com/a',
 ].join('\n');
 
 const OFFER_A = {
@@ -31,14 +32,14 @@ const OFFER_A = {
   rateUnit: 'day',
   location: 'Paris',
   url: 'https://example.com/a',
-  quote: 'Développeur Android Kotlin — Acme — Paris',
+  quote: 'Développeur Android Kotlin — Acme — Paris Freelance, télétravail partiel, 2 jours sur site, 400-450 €/j',
 };
 const OFFER_B = {
   title: 'Tech Lead Android',
   company: 'Globex',
   contract: 'cdi',
   remote: 'full',
-  quote: 'Tech Lead Android chez Globex',
+  quote: 'Tech Lead Android chez Globex CDI 55k€ remote',
 };
 
 describe('parsePastedResults', () => {
@@ -58,7 +59,7 @@ describe('parsePastedResults', () => {
       onSiteDaysPerWeek: 2,
       rate: { min: 400, max: 450, unit: 'day', currency: 'EUR' },
       location: 'Paris',
-      description: 'Développeur Android Kotlin — Acme — Paris',
+      description: 'Développeur Android Kotlin — Acme — Paris Freelance, télétravail partiel, 2 jours sur site, 400-450 €/j',
       lang: 'fr',
     });
     expect(b).toEqual({
@@ -68,7 +69,7 @@ describe('parsePastedResults', () => {
       company: 'Globex',
       contract: 'cdi',
       remote: 'full',
-      description: 'Tech Lead Android chez Globex',
+      description: 'Tech Lead Android chez Globex CDI 55k€ remote',
       lang: 'fr',
     });
     expect(a.id).not.toBe(b.id);
@@ -82,10 +83,10 @@ describe('parsePastedResults', () => {
   });
 
   it('matches the quote after whitespace normalisation (newlines, double spaces)', async () => {
-    const o = { title: 'Dév', quote: 'Freelance,   télétravail partiel,\n400-450 €/j' };
+    const o = { title: 'Dév', quote: 'Freelance,   télétravail partiel,\n2 jours sur site, 400-450 €/j' };
     const { client } = fakeClient({ offers: [o] });
     const out = await parsePastedResults(client, PASTE, 'x');
-    expect(out.map((l) => l.description)).toEqual(['Freelance, télétravail partiel, 400-450 €/j']);
+    expect(out.map((l) => l.description)).toEqual(['Freelance, télétravail partiel, 2 jours sur site, 400-450 €/j']);
   });
 
   it('rejects an empty or blank quote (an empty string is a substring of everything)', async () => {
@@ -166,7 +167,7 @@ describe('parsePastedResults', () => {
   });
 
   it('skips entries that are not objects or lack a non-empty title', async () => {
-    const q = 'Tech Lead Android chez Globex';
+    const q = 'Tech Lead Android chez Globex CDI 55k€ remote';
     const { client } = fakeClient({
       offers: [null, 'texte', 7, [], { quote: q }, { title: '', quote: q }, { title: '   ', quote: q }, { title: 12, quote: q }, OFFER_B],
     });
@@ -174,25 +175,164 @@ describe('parsePastedResults', () => {
     expect(out.map((l) => l.title)).toEqual(['Tech Lead Android']);
   });
 
-  it('sanitises numbers, enums and the url', async () => {
-    const q = 'Tech Lead Android chez Globex';
+  it('sanitises numbers, enums and the url, keeping only what the quote backs', async () => {
+    const q = 'Mission freelance hybride 2 jours sur site 400-450 €/j';
+    const paste = `${q}\nhttps://ok.example/x?y=1`;
     const mk = (extra: object) => ({ title: 'T', quote: q, ...extra });
     const { client } = fakeClient({
       offers: [
         mk({ contract: 'stage', remote: 'sometimes', onSiteDays: 6, rateMin: -5, rateMax: 'x', rateUnit: 'hour', url: 'http://insecure.example/a' }),
-        mk({ title: 'T2', contract: 'other', onSiteDays: 0, rateMin: 300, rateUnit: 'year', url: 'javascript:alert(1)' }),
-        mk({ title: 'T3', onSiteDays: -1, rateMin: Infinity, rateMax: 500, rateUnit: 'day', url: 'pas une url' }),
-        mk({ title: 'T4', onSiteDays: 5, rateMin: 500, rateMax: 450, rateUnit: 'day', url: 'https://ok.example/x?y=1' }),
+        mk({ title: 'T2', contract: 'other', remote: 'partial', onSiteDays: 2, rateMin: 400, rateUnit: 'year', url: 'javascript:alert(1)' }),
+        mk({ title: 'T3', onSiteDays: -1, rateMin: Infinity, rateMax: 450, rateUnit: 'day', url: 'pas une url' }),
+        mk({ title: 'T4', onSiteDays: 5, rateMin: 450, rateMax: 400, rateUnit: 'day', url: 'https://ok.example/x?y=1' }),
       ],
     });
-    const out = await parsePastedResults(client, PASTE, 'x');
+    const out = await parsePastedResults(client, paste, 'x');
     const strip = ({ id: _id, ...rest }: (typeof out)[number]) => rest;
     expect(out.map(strip)).toEqual([
       { sourceId: 'x', title: 'T', contract: 'unknown', remote: 'unknown', description: q, lang: 'fr' },
-      { sourceId: 'x', title: 'T2', contract: 'other', remote: 'unknown', onSiteDaysPerWeek: 0, rate: { min: 300, unit: 'year', currency: 'EUR' }, description: q, lang: 'fr' },
-      { sourceId: 'x', title: 'T3', contract: 'unknown', remote: 'unknown', rate: { max: 500, unit: 'day', currency: 'EUR' }, description: q, lang: 'fr' },
-      { sourceId: 'x', title: 'T4', contract: 'unknown', remote: 'unknown', onSiteDaysPerWeek: 5, rate: { min: 450, max: 500, unit: 'day', currency: 'EUR' }, url: 'https://ok.example/x?y=1', description: q, lang: 'fr' },
+      { sourceId: 'x', title: 'T2', contract: 'other', remote: 'partial', onSiteDaysPerWeek: 2, description: q, lang: 'fr' },
+      { sourceId: 'x', title: 'T3', contract: 'unknown', remote: 'unknown', rate: { max: 450, unit: 'day', currency: 'EUR' }, description: q, lang: 'fr' },
+      { sourceId: 'x', title: 'T4', contract: 'unknown', remote: 'unknown', rate: { min: 400, max: 450, unit: 'day', currency: 'EUR' }, url: 'https://ok.example/x?y=1', description: q, lang: 'fr' },
     ]);
+  });
+
+  it('keeps a url only when it appears verbatim in the pasted text; the offer is kept either way', async () => {
+    const present = { ...OFFER_B, title: 'B1', url: 'https://example.com/a' };
+    const absent = { ...OFFER_B, title: 'B2', url: 'https://hallucinated.example/job/42' };
+    const { client } = fakeClient({ offers: [present, absent] });
+    const out = await parsePastedResults(client, PASTE, 'x');
+    expect(out.map((l) => [l.title, l.url])).toEqual([
+      ['B1', 'https://example.com/a'],
+      ['B2', undefined],
+    ]);
+  });
+
+  it('drops a rate whose figures are not in the quote, keeps the offer', async () => {
+    const { client } = fakeClient({ offers: [{ ...OFFER_A, rateMin: 700, rateMax: 800 }] });
+    const [l] = await parsePastedResults(client, PASTE, 'x');
+    expect(l.title).toBe('Développeur Android Kotlin');
+    expect(l.rate).toBeUndefined();
+  });
+
+  it('drops a rate when only one of its two figures is in the quote', async () => {
+    const { client } = fakeClient({ offers: [{ ...OFFER_A, rateMin: 400, rateMax: 999 }] });
+    const [l] = await parsePastedResults(client, PASTE, 'x');
+    expect(l.rate).toBeUndefined();
+  });
+
+  it('drops a rate when the quote has figures but no currency or rate token', async () => {
+    const paste = 'Poste de développeur Kotlin, équipe de 400 personnes à Paris';
+    const o = { title: 'Dév', quote: paste, rateMin: 400, rateUnit: 'day' };
+    const { client } = fakeClient({ offers: [o] });
+    const [l] = await parsePastedResults(client, paste, 'x');
+    expect(l.rate).toBeUndefined();
+  });
+
+  it('a salary quote reported by the model as a day rate yields no rate (freelance cap not bypassed)', async () => {
+    const o = { ...OFFER_B, rateMin: 55000, rateUnit: 'day' };
+    const { client } = fakeClient({ offers: [o] });
+    const [l] = await parsePastedResults(client, PASTE, 'x');
+    expect(l.rate).toBeUndefined();
+  });
+
+  it('accepts "55" for 55000 when the quote writes 55k, with the year unit', async () => {
+    const o = { ...OFFER_B, rateMin: 55000, rateUnit: 'year' };
+    const { client } = fakeClient({ offers: [o] });
+    const [l] = await parsePastedResults(client, PASTE, 'x');
+    expect(l.rate).toEqual({ min: 55000, unit: 'year', currency: 'EUR' });
+  });
+
+  it('accepts figures written with spaces ("45 000 € par an")', async () => {
+    const paste = 'Ingénieur logiciel, salaire 45 000 € par an, Lyon';
+    const o = { title: 'Ingénieur', quote: paste, rateMin: 45000, rateUnit: 'year' };
+    const { client } = fakeClient({ offers: [o] });
+    const [l] = await parsePastedResults(client, paste, 'x');
+    expect(l.rate).toEqual({ min: 45000, unit: 'year', currency: 'EUR' });
+  });
+
+  it('sets remote to unknown when the quote says nothing about remote work', async () => {
+    const quote = 'Développeur Android Kotlin — Acme — Paris';
+    const { client } = fakeClient({ offers: [{ title: 'Dév', quote, remote: 'full' }] });
+    const [l] = await parsePastedResults(client, PASTE, 'x');
+    expect(l.remote).toBe('unknown');
+  });
+
+  it('sets contract to unknown when the quote has no matching keyword', async () => {
+    const quote = 'Développeur Android Kotlin — Acme — Paris';
+    const { client } = fakeClient({ offers: [{ title: 'Dév', quote, contract: 'cdi' }] });
+    const [l] = await parsePastedResults(client, PASTE, 'x');
+    expect(l.contract).toBe('unknown');
+  });
+
+  it('drops a contract that names another kind than the quote does (cdi claimed, freelance written)', async () => {
+    const { client } = fakeClient({ offers: [{ ...OFFER_A, contract: 'cdi' }] });
+    const [l] = await parsePastedResults(client, PASTE, 'x');
+    expect(l.contract).toBe('unknown');
+  });
+
+  it('drops onSiteDays unless the quote has that number followed by jours/days', async () => {
+    const { client } = fakeClient({
+      offers: [
+        { ...OFFER_A, title: 'A1', onSiteDays: 3 },
+        { ...OFFER_A, title: 'A2', onSiteDays: 2 },
+      ],
+    });
+    const out = await parsePastedResults(client, PASTE, 'x');
+    expect(out.map((l) => [l.title, l.onSiteDaysPerWeek])).toEqual([
+      ['A1', undefined],
+      ['A2', 2],
+    ]);
+  });
+
+  it('does not read "12 jours sur site" as 2 days on site', async () => {
+    const paste = 'Mission freelance, 12 jours sur site par mois à Paris';
+    const { client } = fakeClient({ offers: [{ title: 'Dév', quote: paste, onSiteDays: 2 }] });
+    const [l] = await parsePastedResults(client, paste, 'x');
+    expect(l.onSiteDaysPerWeek).toBeUndefined();
+  });
+
+  it('rejects a quote shorter than 15 characters even when it is in the paste', async () => {
+    const paste = 'Dév Kotlin Paris et le reste du texte collé';
+    const { client } = fakeClient({
+      offers: [
+        { title: 'Court', quote: 'Dév Kotlin' },
+        { title: 'Juste', quote: 'Dév Kotlin Paris' },
+      ],
+    });
+    const out = await parsePastedResults(client, paste, 'x');
+    expect(out.map((l) => l.title)).toEqual(['Juste']);
+  });
+
+  it('accepts a quote where the model copied the lookalike angle quotes back, describing it with the real text', async () => {
+    const paste = 'Poste <Android> senior chez Acme, Paris';
+    const o = { title: 'Android senior', quote: 'Poste ‹Android› senior chez Acme' };
+    const { client } = fakeClient({ offers: [o] });
+    const out = await parsePastedResults(client, paste, 'x');
+    expect(out.map((l) => l.description)).toEqual(['Poste <Android> senior chez Acme']);
+  });
+
+  it('keeps two offers with the same title and company in different places (location is part of the id)', async () => {
+    const paste = 'Dév Kotlin chez Acme à Paris, mission longue\nDév Kotlin chez Acme à Lyon, mission longue';
+    const base = { title: 'Dév Kotlin', company: 'Acme' };
+    const { client } = fakeClient({
+      offers: [
+        { ...base, location: 'Paris', quote: 'Dév Kotlin chez Acme à Paris, mission longue' },
+        { ...base, location: 'Lyon', quote: 'Dév Kotlin chez Acme à Lyon, mission longue' },
+      ],
+    });
+    const out = await parsePastedResults(client, paste, 'x');
+    expect(out.map((l) => l.location)).toEqual(['Paris', 'Lyon']);
+    expect(out[0].id).not.toBe(out[1].id);
+  });
+
+  it('never puts ":" in an id', async () => {
+    const { client } = fakeClient({ offers: [OFFER_B] });
+    const [l] = await parsePastedResults(client, PASTE, 'src:with:colons');
+    expect(l.id.startsWith('src-with-colons-')).toBe(true);
+    expect(l.id).not.toContain(':');
+    const single = parseSingleOffer('Développeur Android Kotlin\nMission freelance longue chez un client.', 'a:b');
+    expect(single!.id).not.toContain(':');
   });
 
   it('caps string fields: title 200, company 120, location 120, quote 400; drops an over-long url', async () => {
@@ -301,6 +441,10 @@ describe('parseSingleOffer', () => {
     ['salaire 50 000 € par an', { min: 50000, max: 50000, unit: 'year', currency: 'EUR' }],
     ['400 - 450 € / day', { min: 400, max: 450, unit: 'day', currency: 'EUR' }],
     ['rate 600 EUR per day', { min: 600, max: 600, unit: 'day', currency: 'EUR' }],
+    ['450€ HT/jour', { min: 450, max: 450, unit: 'day', currency: 'EUR' }],
+    ['450 € brut/an', { min: 450, max: 450, unit: 'year', currency: 'EUR' }],
+    ['1,200 €/j', { min: 1200, max: 1200, unit: 'day', currency: 'EUR' }],
+    ['1.200 €/j', { min: 1200, max: 1200, unit: 'day', currency: 'EUR' }],
   ])('parses the rate in %j', (frag, rate) => {
     const l = parseSingleOffer(`Développeur backend Java\nDescription du poste détaillée ici. ${frag}. Merci`, 's')!;
     expect(l.rate).toEqual(rate);
@@ -328,6 +472,12 @@ describe('parseSingleOffer', () => {
     const en = parseSingleOffer('Backend Java developer\nLong description of the position. 1 day on-site per week.', 's')!;
     expect(en.onSiteDaysPerWeek).toBe(1);
     expect(en.remote).toBe('partial');
+  });
+
+  it('does not read "12 jours sur site" as 2 days', () => {
+    const l = parseSingleOffer('Développeur backend Java\nDescription du poste. 12 jours sur site par mois.', 's')!;
+    expect(l.onSiteDaysPerWeek).toBeUndefined();
+    expect(l.remote).toBe('unknown');
   });
 
   it('keeps an explicit "no remote" over a derived partial', () => {

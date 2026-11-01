@@ -13,6 +13,7 @@ const MAX_COMPANY_CHARS = 120;
 const MAX_LOCATION_CHARS = 120;
 const MAX_URL_CHARS = 500;
 const MAX_QUOTE_CHARS = 400;
+const MIN_QUOTE_CHARS = 15;
 const MIN_SINGLE_OFFER_CHARS = 40;
 const MAX_ON_SITE_DAYS = 5;
 
@@ -49,8 +50,10 @@ function hash53(str: string): string {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 }
 
+/** Ids are used as DOM/CSS keys downstream: no ':' in them. */
 function listingId(sourceId: string, ...parts: string[]): string {
-  return `${sourceId}:${hash53(parts.map((p) => norm(p).toLowerCase()).join('\u0001'))}`;
+  const h = hash53([sourceId, ...parts].map((p) => norm(p).toLowerCase()).join('\u0001'));
+  return `${sourceId}-${h}`.replace(/:/g, '-');
 }
 
 function str(v: unknown, max: number): string | undefined {
@@ -63,11 +66,12 @@ function num(v: unknown): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
 }
 
-function httpsUrl(v: unknown): string | undefined {
+function httpsUrl(v: unknown, pasted: string): string | undefined {
   if (typeof v !== 'string') return undefined;
   const s = v.trim();
   // A truncated URL would point somewhere else: too long means dropped, not cut.
-  if (!s || s.length > MAX_URL_CHARS) return undefined;
+  // A link the paste does not contain would be invented.
+  if (!s || s.length > MAX_URL_CHARS || !pasted.includes(s)) return undefined;
   try {
     return new URL(s).protocol === 'https:' ? s : undefined;
   } catch {
@@ -83,16 +87,54 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+const RATE_TOKEN = /€|\beur|\btjm\b|\dk\b/i;
+const DAY_TOKEN = /(?:\/|par\s+|per\s+)\s*(?:j|jour|day)\b|\btjm\b|journalier|daily/i;
+const YEAR_TOKEN =
+  /(?:\/|par\s+|per\s+)\s*(?:an|ann[ée]e|year|yr)\b|annuel|annual|\dk\b|salaire|salary/i;
+const REMOTE_WORD = /t[ée]l[ée]travail|remote|hybrid|sur site|on-?\s?site|pr[ée]sentiel/i;
+const CONTRACT_WORDS: Record<Exclude<Contract, 'unknown'>, RegExp> = {
+  freelance: /freelance|ind[ée]pendant|mission|portage|contractor/i,
+  cdi: /\bcdi\b|\bpermanent\b/i,
+  cdd: /\bcdd\b|fixed[- ]term/i,
+  other: /freelance|ind[ée]pendant|mission|portage|contractor|\bcdi\b|\bpermanent\b|\bcdd\b|fixed[- ]term/i,
+};
+
+/** Numbers written in the quote, separators removed ("45 000" -> "45000", also each piece). */
+function quoteNumbers(quote: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of quote.matchAll(/\d[\d  .,]*\d|\d/g)) {
+    out.add(m[0].replace(/\D/g, ''));
+    for (const piece of m[0].split(/[  .,]+/)) out.add(piece);
+  }
+  return out;
+}
+
+/** A rate the quote does not back (figures, currency/rate token, unit word) is dropped. */
+function groundedRate(rate: NonNullable<Listing['rate']>, quote: string): boolean {
+  if (!RATE_TOKEN.test(quote)) return false;
+  if (!(rate.unit === 'day' ? DAY_TOKEN : YEAR_TOKEN).test(quote)) return false;
+  const nums = quoteNumbers(quote);
+  const hasK = /\dk\b|\d\s+k\b/i.test(quote);
+  return [rate.min, rate.max].every((v) => {
+    if (v === undefined) return true;
+    if (nums.has(String(v).replace(/\D/g, ''))) return true;
+    return hasK && v % 1000 === 0 && nums.has(String(v / 1000));
+  });
+}
+
 function offerFromReply(entry: unknown, sourceId: string, pasted: string): Listing | undefined {
   if (!isRecord(entry)) return undefined;
   const title = str(entry.title, MAX_TITLE_CHARS);
-  const quote = str(entry.quote, MAX_QUOTE_CHARS);
-  // The quote is the only proof the offer exists: no proof, no offer.
-  if (!title || !quote || !pasted.includes(quote)) return undefined;
+  const claimed = str(entry.quote, MAX_QUOTE_CHARS);
+  if (!title || !claimed) return undefined;
+  // The quote is the only proof the offer exists: no proof, no offer. The fence turned
+  // "<" into "‹", so the model may have copied the lookalike back: try both spellings.
+  const quote = [claimed, claimed.replace(/‹/g, '<').replace(/›/g, '>')].find((q) => pasted.includes(q));
+  if (!quote || quote.length < MIN_QUOTE_CHARS) return undefined;
 
   const company = str(entry.company, MAX_COMPANY_CHARS);
   const location = str(entry.location, MAX_LOCATION_CHARS);
-  const url = httpsUrl(entry.url);
+  const url = httpsUrl(entry.url, pasted);
   const days = num(entry.onSiteDays);
   let rate: Listing['rate'];
   const unit = entry.rateUnit;
@@ -101,19 +143,30 @@ function offerFromReply(entry: unknown, sourceId: string, pasted: string): Listi
     let max = num(entry.rateMax);
     if (min !== undefined && max !== undefined && min > max) [min, max] = [max, min];
     if (min !== undefined || max !== undefined) {
-      rate = { ...(min !== undefined && { min }), ...(max !== undefined && { max }), unit, currency: 'EUR' };
+      const candidate: NonNullable<Listing['rate']> = { ...(min !== undefined && { min }), ...(max !== undefined && { max }), unit, currency: 'EUR' };
+      if (groundedRate(candidate, quote)) rate = candidate;
     }
   }
+  const contractClaim = oneOf(entry.contract, CONTRACTS, 'unknown');
+  const contract = contractClaim !== 'unknown' && CONTRACT_WORDS[contractClaim].test(quote) ? contractClaim : 'unknown';
+  const remoteClaim = oneOf(entry.remote, REMOTES, 'unknown');
+  const remote = REMOTE_WORD.test(quote) ? remoteClaim : 'unknown';
+  const onSiteDays =
+    days !== undefined &&
+    days <= MAX_ON_SITE_DAYS &&
+    new RegExp(String.raw`(?<![\d.,])${String(days).replace('.', '[.,]')}\s*(?:jours?|j\b|days?)`, 'i').test(quote)
+      ? days
+      : undefined;
 
   return {
-    id: listingId(sourceId, title, company ?? '', url ?? ''),
+    id: listingId(sourceId, title, company ?? '', url ?? '', location ?? ''),
     sourceId,
     title,
     ...(company && { company }),
     ...(url && { url }),
-    contract: oneOf(entry.contract, CONTRACTS, 'unknown'),
-    remote: oneOf(entry.remote, REMOTES, 'unknown'),
-    ...(days !== undefined && days <= MAX_ON_SITE_DAYS && { onSiteDaysPerWeek: days }),
+    contract,
+    remote,
+    ...(onSiteDays !== undefined && { onSiteDaysPerWeek: onSiteDays }),
     ...(rate && { rate }),
     ...(location && { location }),
     description: quote,
@@ -160,13 +213,13 @@ export async function parsePastedResults(
 
 // ---------------------------------------------------------------- single offer (local)
 
-const NUM = String.raw`(?:\d{1,3}(?:[  .]\d{3})+|\d+(?:[.,]\d+)?)(?:\s?k)?`;
+const NUM = String.raw`(?:\d{1,3}(?:[  .,]\d{3})+|\d+(?:[.,]\d+)?)(?:\s?k)?`;
 const DASH = String.raw`(?:-|–|—|à|to)`;
 const EURO = String.raw`(?:€|eur(?:os?)?)`;
 const UNIT = String.raw`(?:jours?|j|days?|d|ans?|années?|years?|yr|y)`;
 
 const RATE_WITH_UNIT = new RegExp(
-  String.raw`(${NUM})(?:\s*${DASH}\s*(${NUM}))?\s*${EURO}\s*(?:\/|par\s+|per\s+)\s*(${UNIT})(?![a-zà-ÿ])`,
+  String.raw`(${NUM})(?:\s*${DASH}\s*(${NUM}))?\s*${EURO}(?:\s*(?:HT|TTC|brut|net))?\s*(?:\/|par\s+|per\s+)\s*(${UNIT})(?![a-zà-ÿ])`,
   'i',
 );
 const RATE_TJM = new RegExp(
@@ -176,8 +229,8 @@ const RATE_TJM = new RegExp(
 
 function parseAmount(s: string): { value: number; k: boolean } {
   const k = /k$/i.test(s.trim());
-  let d = s.replace(/k$/i, '').replace(/\s/g, '').replace(/ /g, '');
-  d = /^\d{1,3}(?:\.\d{3})+$/.test(d) ? d.replace(/\./g, '') : d.replace(',', '.');
+  let d = s.replace(/k$/i, '').replace(/\s/g, '');
+  d = /^\d{1,3}(?:[.,]\d{3})+$/.test(d) ? d.replace(/[.,]/g, '') : d.replace(',', '.');
   const n = Number(d);
   return { value: k ? n * 1000 : n, k };
 }
@@ -207,7 +260,7 @@ const REMOTE_FULL =
   /full[- ]remote|fully remote|100\s?%\s*(?:t[ée]l[ée]travail|remote)|t[ée]l[ée]travail (?:complet|total)/i;
 const REMOTE_PARTIAL = /t[ée]l[ée]travail partiel|\bhybrid(?:e|es)?\b|partial(?:ly)? remote/i;
 const ON_SITE_DAYS =
-  /(\d)\s*(?:jours?|j|days?)\s*(?:\/\s*semaine|par semaine|per week|a week|\/\s*week)?\s*(?:sur site|on-?\s?site|au bureau|in the office|chez le client)/i;
+  /(?<!\d)(\d)\s*(?:jours?|j|days?)\s*(?:\/\s*semaine|par semaine|per week|a week|\/\s*week)?\s*(?:sur site|on-?\s?site|au bureau|in the office|chez le client)/i;
 
 function extractRemote(text: string): { remote: RemoteMode; days?: number } {
   const dm = ON_SITE_DAYS.exec(text);
