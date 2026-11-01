@@ -79,3 +79,70 @@ describe('redactInventions', () => {
     expect(findInventions(original, out, {})).toEqual([]);
   });
 });
+
+describe('precision fixes', () => {
+  const f = (o: string, r: string, a: Record<string, string> = {}) => findInventions(o, r, a);
+
+  it('does not flag a bullet verb before a capitalised tool (I1)', () => {
+    expect(f('Kubernetes clusters, Docker.', 'Managed Kubernetes clusters with Docker.')).toEqual([]);
+    expect(f('Kubernetes clusters.', '- Managed Kubernetes clusters')).toEqual([]);
+  });
+
+  it('does not flag translated headings, countries, degrees (I2)', () => {
+    const fr = 'Licence en informatique. Projet en Allemagne. Product owner.';
+    const en = "## Key Achievements\nBachelor's Degree in Computer Science. Project in Germany. Product Owner.";
+    expect(f(fr, en)).toEqual([]);
+  });
+
+  it('flags a cue-introduced invented employer, not a known one (I2)', () => {
+    expect(f('Developer at Acme Corp.', 'Developer at Globex Inc.')).toEqual(['Globex Inc']);
+    expect(f('Developer at Acme Corp.', 'Senior developer at Acme Corp.')).toEqual([]);
+    expect(f('Chef de projet', 'Chef de projet - Initech')).toEqual(['Initech']);
+    expect(f('Chef de projet, Initech', 'Chef de projet - Initech')).toEqual([]);
+    expect(f('Dev', 'Dev @Hooli')).toEqual(['Hooli']);
+  });
+
+  it('canonicalizes numeric dates in both directions (I3)', () => {
+    expect(f('Depuis janvier 2020.', 'Depuis 01/2020.')).toEqual([]);
+    expect(f('Depuis 01/2020.', 'Since January 2020.')).toEqual([]);
+    expect(f('Depuis 2020-01.', 'Depuis janvier 2020.')).toEqual([]);
+    expect(f('De 03.2019 à 05.2021', 'From 03/2019 to May 2021')).toEqual([]);
+    expect(f('Depuis janvier 2020.', 'Depuis mars 2020.')).toEqual(['mars 2020']);
+  });
+
+  it('does not flag a reformatted phone, email or URL (I3)', () => {
+    expect(f('Tel 06 12 34 56 78', 'Tel +33 6 12 34 56 78')).toEqual([]);
+    expect(f('Tel 06 12 34 56 78', 'Tel 06.12.34.56.78')).toEqual([]);
+    expect(f('x', 'jean.dupont2020@mail.com https://site.fr/p/2024/12')).toEqual([]);
+    expect(f('Tel 06 12 34 56 78', 'Tel 06 99 99 99 99')).toHaveLength(1);
+  });
+
+  it('does not merge a year into a following thousands group (I3)', () => {
+    expect(f('En 2021, 150 clients.', 'En 2021 150 clients.')).toEqual([]);
+    expect(f('En 2021, 150 clients.', 'En 2021 250 clients.')).toEqual(['250']);
+  });
+
+  it('treats percent spellings and bare numbers equivalently (I4)', () => {
+    expect(f('Gain de 40 %', 'Gain de 40 pour cent')).toEqual([]);
+    expect(f('Gain de 40 %', 'Gain of 40 percent and 40%')).toEqual([]);
+    expect(f('Équipe de 40 personnes', 'Gain de 40 %')).toEqual([]);
+  });
+
+  it('expands k / M suffixes (I4)', () => {
+    expect(f('Budget 10 000', 'Budget 10k')).toEqual([]);
+    expect(f('Budget 10k', 'Budget 10000')).toEqual([]);
+    expect(f('Budget 120 000 €', 'Budget 120k€')).toEqual([]);
+    expect(f('CA 2 M€', 'CA 2 millions €')).toEqual([]);
+    expect(f('Budget 10 000', 'Budget 12k')).toEqual(['12k']);
+  });
+
+  it('applies one separator rule (I4)', () => {
+    for (const v of ['2 000', '2000', '2,000', '2.000']) expect(f('Total 2000', `Total ${v}`)).toEqual([]);
+    expect(f('Note 2,5', 'Note 2.5')).toEqual([]);
+    expect(f('Note 2,5', 'Note 2.500')).toHaveLength(1);
+  });
+
+  it('flags a changed number whose new value is nowhere in the original (M5)', () => {
+    expect(f('Équipe de 3 personnes.', 'Équipe de 8 personnes.')).toEqual(['8']);
+  });
+});

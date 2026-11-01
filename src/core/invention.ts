@@ -1,9 +1,10 @@
-import { norm } from '../ai/reviewers';
+import { norm } from './normalize';
 
-// "No invention" guard (spec §3). It deliberately looks only at what is
-// unambiguous: digit-bearing tokens (numbers, percentages, years, dates, amounts)
-// and capitalised proper-name runs. Ordinary words are never flagged, so a
-// translation FR<->EN does not produce false positives.
+// "No invention" guard (spec §3). Precision first: a false positive makes the
+// redaction delete correct text, so only unambiguous things are checked:
+//   1. digit-bearing tokens (numbers, percentages, amounts, years, dates, phones);
+//   2. employer/organisation names, ONLY after an explicit cue.
+// Everything else (verbs, headings, translated countries/degrees, tools) is ignored.
 
 interface Span {
   token: string;
@@ -12,133 +13,253 @@ interface Span {
   key: string;
 }
 
-// Words that legitimately appear in a rewrite or its translation (normalized form).
+interface DigitTok extends Span {
+  /** Extra keys a known token makes known (e.g. the year of a date). */
+  also: string[];
+}
+
+const MONTHS: Record<string, number> = {
+  janvier: 1, janv: 1, jan: 1, january: 1,
+  fevrier: 2, fevr: 2, feb: 2, february: 2,
+  mars: 3, mar: 3, march: 3,
+  avril: 4, avr: 4, apr: 4, april: 4,
+  mai: 5, may: 5,
+  juin: 6, jun: 6, june: 6,
+  juillet: 7, juil: 7, jul: 7, july: 7,
+  aout: 8, aug: 8, august: 8,
+  septembre: 9, sept: 9, sep: 9, september: 9,
+  octobre: 10, oct: 10, october: 10,
+  novembre: 11, nov: 11, november: 11,
+  decembre: 12, dec: 12, december: 12,
+};
+const MONTH_ALT = [...Object.keys(MONTHS), 'février', 'août', 'décembre']
+  .sort((a, b) => b.length - a.length)
+  .join('|');
+
+// Generic words never taken as evidence of an invented employer.
 const ALLOW = new Set(
   (
-    // months FR / EN
-    'janvier fevrier mars avril mai juin juillet aout septembre octobre novembre decembre ' +
-    'january february march april may june july august september october november december ' +
-    'jan feb mar apr jun jul aug sep sept oct nov dec janv fevr avr juil ' +
-    // "present"
-    'present presente actuel current ' +
-    // section headings
-    'experience experiences professionnelle professionnelles professional work employment history ' +
-    'competences competence skills formation formations education langues languages profil profile ' +
-    'summary resume resume projets projet projects project certifications certification diplomes ' +
-    'interets interests loisirs hobbies contact references reference objectif objective apropos about ' +
-    'technique techniques technical informatique additional informations information divers other ' +
-    'parcours career benevolat volunteering volunteer awards distinctions publications ' +
-    // languages & levels
-    'anglais english francais french espagnol spanish allemand german arabe arabic italien italian ' +
-    'courant fluent natif native bilingue bilingual ' +
-    // generic job-title words
-    'chef responsable manager management ingenieur engineer engineering developpeur developer ' +
-    'directeur director lead head senior junior team equipe software web sales marketing consultant ' +
-    'analyste analyst assistant stagiaire intern coordinateur coordinator specialist'
+    Object.keys(MONTHS).join(' ') +
+    ' present presente actuel current anglais english francais french espagnol spanish ' +
+    'allemand german arabe arabic italien italian'
   ).split(/\s+/),
+);
+const STOP_FIRST = new Set('le la les l un une des du de the a an'.split(' '));
+const JOB_WORDS = new Set(
+  (
+    'chef responsable manager ingenieur engineer developpeur developer directeur director lead ' +
+    'consultant analyste analyst assistant stagiaire intern coordinateur coordinator specialist ' +
+    'designer architecte architect technicien technician owner officer head administrateur ' +
+    'administrator comptable accountant commercial charge'
+  ).split(' '),
 );
 
 const PLACEHOLDER_RE = /\[(?:À COMPLÉTER|A COMPLETER|TO COMPLETE)[^\]]*\]/gi;
+const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+const URL_RE = /(?:https?:\/\/|www\.)\S+/gi;
+const PHONE_RE = /(?<![\p{L}\d])\+?\d[\d \u00a0\u202f.()\-]{7,}\d(?!\d)/gu;
+const FULL_DATE_RE = /(?<!\d)(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?!\d)/g;
+const ISO_DATE_RE = /(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/g;
+const MONTH_YEAR_RE = new RegExp(
+  `(?<![\\p{L}])(${MONTH_ALT})\\.?[ \\u00a0]+(\\d{4})(?!\\d)`,
+  'giu',
+);
+const MM_YYYY_RE = /(?<!\d)(0?[1-9]|1[0-2])[/.-](\d{4})(?!\d)/g;
+const YYYY_MM_RE = /(?<!\d)(\d{4})[/.-](0[1-9]|1[0-2])(?!\d)/g;
 
-const NUMBER_RE =
-  /(?<![\p{L}\d])\d+(?:[   .,]\d{3}(?!\d))*(?:[.,]\d+)?(?:\s?(?:%|€|\$|£|(?:pourcents?|percent|per cent)(?![\p{L}])))?/giu;
+// A 3-digit group after a separator is a thousands group ("2,000" = "2.000" = "2 000"
+// = 2000); otherwise ',' or '.' is a decimal separator ("2,5" = "2.5").
+const NUMBER_RE = new RegExp(
+  String.raw`(?<![\p{L}\d])(\d{1,3}(?:[ \u00a0\u202f.,]\d{3}(?!\d))+|\d+)(?:[.,](\d+))?` +
+    String.raw`(?:[ \u00a0\u202f]?(Mrd|Md|M|[kK]|[Mm]illions?|[Mm]illiers?|[Mm]ille|[Mm]illiards?|[Tt]housand|[Bb]illions?)(?![\p{L}\d]))?` +
+    String.raw`(?:[ \u00a0\u202f]?(?:%|[Pp]our[ \u00a0]?cent|[Pp]ercent|[Pp]er cent)(?![\p{L}])` +
+    String.raw`|[ \u00a0\u202f]?(?:€|\$|£|[Ee]uros?|EUR|USD|[Dd]ollars?)(?![\p{L}]))?`,
+  'gu',
+);
 
-const WORD_RE = /\p{L}[\p{L}\p{M}'’-]*/gu;
-
-function numberKey(raw: string): string {
-  const pct = /(%|pourcents?|percent|per cent)$/i.test(raw);
-  let n = raw
-    .replace(/(%|€|\$|£|pourcents?|percent|per cent)$/i, '')
-    .replace(/[\s  ]/g, '');
-  n = /^\d{1,3}(?:[.,]\d{3})+$/.test(n) ? n.replace(/[.,]/g, '') : n.replace(',', '.');
-  n = n.replace(/^0+(?=\d)/, '');
-  return n + (pct ? '%' : '');
+function multiplier(suffix: string | undefined): number {
+  if (!suffix) return 1;
+  if (/^(Mrd|Md|[Mm]illiards?|[Bb]illions?)$/.test(suffix)) return 1e9;
+  if (/^(M|[Mm]illions?)$/.test(suffix)) return 1e6;
+  return 1e3;
 }
 
-// Same-length masking keeps indices valid for redaction.
+function blank(m: string): string {
+  return ' '.repeat(m.length);
+}
+
+// Same-length masking keeps indices valid for redaction. Emails and URLs are never scanned.
 function mask(text: string): string {
-  const blank = (m: string) => ' '.repeat(m.length);
   return text
     .replace(PLACEHOLDER_RE, blank)
-    .replace(/^([ \t]*)(?:\d+[.)]|[-+•*])(?=\s)/gm, (m) => blank(m))
+    .replace(EMAIL_RE, blank)
+    .replace(URL_RE, blank)
+    .replace(/^([ \t]*)(?:\d+[.)]|[-+•*])(?=\s)/gm, blank)
     .replace(/[*_`#>]/g, ' ');
 }
+
+function normPhone(raw: string): string {
+  let d = raw.replace(/\D/g, '').replace(/^00/, '');
+  if (/^33\d{9}$/.test(d)) d = `0${d.slice(2)}`;
+  return d;
+}
+
+function isPhone(raw: string): boolean {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length < 9 || digits.length > 15) return false;
+  if (!raw.startsWith('+')) {
+    const groups = raw.split(/\D+/).filter(Boolean);
+    if (groups.some((g) => g.length === 4 && +g >= 1900 && +g <= 2100)) return false;
+  }
+  return true;
+}
+
+function pad(n: number | string): string {
+  return String(n).padStart(2, '0');
+}
+
+function digitTokens(masked: string): DigitTok[] {
+  const toks: DigitTok[] = [];
+  let work = masked;
+  const take = (
+    re: RegExp,
+    make: (g: string[]) => { key: string; also: string[] } | null,
+  ): void => {
+    work = work.replace(re, (...args: unknown[]) => {
+      const m = args[0] as string;
+      const offset = args[args.length - 2] as number;
+      const g = args.slice(1, args.length - 2) as string[];
+      const r = make([m, ...g]);
+      if (!r) return m;
+      toks.push({ token: m, start: offset, end: offset + m.length, key: r.key, also: r.also });
+      return blank(m);
+    });
+  };
+
+  take(PHONE_RE, (g) =>
+    isPhone(g[0]) ? { key: `p:${normPhone(g[0])}`, also: [] } : null,
+  );
+  take(ISO_DATE_RE, (g) => ({
+    key: `d:${g[1]}-${g[2]}-${g[3]}`,
+    also: [`y:${g[1]}`, `d:${g[1]}-${g[2]}`],
+  }));
+  take(FULL_DATE_RE, (g) => ({
+    key: `d:${g[3]}-${pad(g[2])}-${pad(g[1])}`,
+    also: [`y:${g[3]}`, `d:${g[3]}-${pad(g[2])}`],
+  }));
+  take(MONTH_YEAR_RE, (g) => {
+    const mo = MONTHS[norm(g[1])];
+    return mo ? { key: `d:${g[2]}-${pad(mo)}`, also: [`y:${g[2]}`] } : null;
+  });
+  take(MM_YYYY_RE, (g) => ({ key: `d:${g[2]}-${pad(g[1])}`, also: [`y:${g[2]}`] }));
+  take(YYYY_MM_RE, (g) => ({ key: `d:${g[1]}-${g[2]}`, also: [`y:${g[1]}`] }));
+
+  for (const m of work.matchAll(NUMBER_RE)) {
+    const int = m[1].replace(/\D/g, '');
+    const v = parseFloat(`${int}${m[2] ? `.${m[2]}` : ''}`) * multiplier(m[3]);
+    const value = String(Number(v.toFixed(6)));
+    toks.push({
+      token: m[0],
+      start: m.index!,
+      end: m.index! + m[0].length,
+      key: `n:${value}`,
+      also: [],
+    });
+  }
+  return toks;
+}
+
+// Bare years are plain numbers; make them comparable with the year of a date.
+function knownKeys(source: string): Set<string> {
+  const known = new Set<string>();
+  for (const t of digitTokens(mask(source))) {
+    known.add(t.key);
+    for (const a of t.also) known.add(a);
+    if (/^n:\d{4}$/.test(t.key)) known.add(`y:${t.key.slice(2)}`);
+  }
+  return known;
+}
+
+function isKnownDigit(t: DigitTok, known: Set<string>): boolean {
+  if (known.has(t.key)) return true;
+  // A date's year is a number too: "2020" is known if a date in 2020 was.
+  if (t.key.startsWith('n:') && known.has(`y:${t.key.slice(2)}`)) return true;
+  return false;
+}
+
+const NAME_SRC =
+  String.raw`\p{Lu}[\p{L}\p{M}\d'’&-]*(?:[ \u00a0]+(?:&[ \u00a0]+)?\p{Lu}[\p{L}\p{M}\d'’&-]*)*`;
+const CUE_RE = new RegExp(
+  String.raw`(?<![\p{L}\d])(?:chez|à|pour|at|for)[ \u00a0]+(${NAME_SRC})|@(${NAME_SRC})`,
+  'gu',
+);
+const SEP_RE = new RegExp(String.raw`(?:^|[ \u00a0])[—–|-][ \u00a0]+(${NAME_SRC})`, 'gu');
 
 function wordSet(text: string): Set<string> {
   return new Set(norm(text).match(/[\p{L}\d]+/gu) ?? []);
 }
 
-function isCapitalised(w: string): boolean {
-  if (!/^\p{Lu}/u.test(w)) return false;
-  return !(w.length >= 2 && w === w.toUpperCase()); // skip acronyms (SQL, AWS)
+function nameSpans(masked: string, source: string): Span[] {
+  const sourceNorm = norm(mask(source));
+  const known = wordSet(mask(source));
+  const novel = (w: string): boolean =>
+    norm(w)
+      .split(/['’-]/)
+      .filter(Boolean)
+      .some((p) => !known.has(p) && !ALLOW.has(p));
+
+  const out = new Map<number, Span>();
+  const consider = (name: string, start: number): void => {
+    const clean = name.replace(/[&'’-]+$/, '');
+    const words = clean.split(/[ \u00a0]+/).filter((w) => w !== '&');
+    if (words.length === 0 || STOP_FIRST.has(norm(words[0]))) return;
+    if (words.every((w) => ALLOW.has(norm(w)))) return;
+    if (sourceNorm.includes(norm(clean))) return;
+    if (!words.some(novel)) return;
+    out.set(start, {
+      token: clean,
+      start,
+      end: start + clean.length,
+      key: `w:${norm(clean)}`,
+    });
+  };
+
+  for (const m of masked.matchAll(CUE_RE)) {
+    const name = m[1] ?? m[2];
+    consider(name, m.index! + m[0].length - name.length);
+  }
+  let offset = 0;
+  for (const line of masked.split('\n')) {
+    for (const m of line.matchAll(SEP_RE)) {
+      const prefix = norm(line.slice(0, m.index!));
+      if (!(prefix.match(/[\p{L}]+/gu) ?? []).some((w) => JOB_WORDS.has(w))) continue;
+      consider(m[1], offset + m.index! + m[0].length - m[1].length);
+    }
+    offset += line.length + 1;
+  }
+  return [...out.values()];
 }
 
 function scan(original: string, rewritten: string, answers: Record<string, string>): Span[] {
   const source = `${original}\n${Object.values(answers).join('\n')}`;
-  const knownText = mask(source);
-  const known = new Set<string>();
-  for (const m of knownText.matchAll(NUMBER_RE)) known.add(numberKey(m[0]));
-  const knownWords = wordSet(knownText);
-
-  const text = mask(rewritten);
-  const spans: Span[] = [];
-
-  for (const m of text.matchAll(NUMBER_RE)) {
-    const key = numberKey(m[0]);
-    if (!known.has(key)) {
-      const token = m[0];
-      spans.push({ token, start: m.index!, end: m.index! + token.length, key: `n:${key}` });
-    }
-  }
-
-  const novelWord = (w: string): boolean => {
-    const n = norm(w);
-    if (ALLOW.has(n)) return false;
-    return n.split('-').some((p) => p && !ALLOW.has(p) && !knownWords.has(p));
-  };
-
-  let offset = 0;
-  for (const line of text.split('\n')) {
-    const words = [...line.matchAll(WORD_RE)];
-    let i = 0;
-    while (i < words.length) {
-      if (!isCapitalised(words[i][0])) {
-        i++;
-        continue;
-      }
-      let j = i;
-      while (
-        j + 1 < words.length &&
-        isCapitalised(words[j + 1][0]) &&
-        /^[  ]$/.test(line.slice(words[j].index! + words[j][0].length, words[j + 1].index!))
-      ) {
-        j++;
-      }
-      let run = words.slice(i, j + 1);
-      const before = line.slice(0, run[0].index!).trimEnd();
-      const sentenceStart = before === '' || /[.!?]$/.test(before);
-      if (sentenceStart && run.length >= 3 && novelWord(run[0][0])) run = run.slice(1);
-      const flag =
-        run.length >= 2 ? run.some((w) => novelWord(w[0])) : !sentenceStart && novelWord(run[0][0]);
-      if (flag) {
-        const start = run[0].index!;
-        const last = run[run.length - 1];
-        const end = last.index! + last[0].length;
-        spans.push({
-          token: line.slice(start, end),
-          start: offset + start,
-          end: offset + end,
-          key: `w:${norm(line.slice(start, end))}`,
-        });
-      }
-      i = j + 1;
-    }
-    offset += line.length + 1;
-  }
+  const known = knownKeys(source);
+  const masked = mask(rewritten);
+  const spans: Span[] = digitTokens(masked).filter((t) => !isKnownDigit(t, known));
+  spans.push(...nameSpans(masked, source));
   return spans.sort((a, b) => a.start - b.start);
 }
 
-/** Numbers, dates and proper names present in `rewritten` but in neither `original` nor `answers`. */
+/**
+ * Numbers, dates, phones and cue-introduced employer names present in `rewritten`
+ * but in neither `original` nor `answers`.
+ *
+ * Known limits:
+ * - The numeric check is SET MEMBERSHIP, not contextual: a changed number whose new
+ *   value appears elsewhere in the CV (3 -> 8 when an 8 exists somewhere) passes.
+ * - Employer names are detected only after a cue ("chez", "à", "pour", "at", "for",
+ *   "@", or a dash/pipe after a job-title line). Acronym-only employers and
+ *   cue-less names are NOT detected.
+ */
 export function findInventions(
   original: string,
   rewritten: string,

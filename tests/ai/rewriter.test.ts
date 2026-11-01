@@ -107,4 +107,15 @@ describe('rewriteCv', () => {
     const out = await rewriteCv(client, cv, offer, findings, {}, 'fr');
     expect(out).toBe('## Profil\nChef de projet.');
   });
+
+  it('renders answers with their question when questions are provided (I6)', async () => {
+    const qs = [{ id: 'q1', question: 'Quel gain ?' }];
+    const a = fake(['Gain de 40 % sur le budget.']);
+    await rewriteCv(a.client, cv, offer, findings, { q1: '40 % de gain' }, 'fr', qs);
+    expect(a.calls[0].user).toContain('Question : Quel gain ?');
+    expect(a.calls[0].user).toContain('Réponse : 40 % de gain');
+    const b = fake(['Gain de 40 % sur le budget.']);
+    await rewriteCv(b.client, cv, offer, findings, { q1: '40 % de gain' }, 'fr');
+    expect(b.calls[0].user).toContain('q1: 40 % de gain');
+  });
 });

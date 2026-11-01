@@ -18,10 +18,21 @@ function findingsText(findings: Finding[]): string {
   return capAtLine(lines.join('\n'), MAX_FINDINGS_CHARS);
 }
 
-function answersText(answers: Record<string, string>): string {
+function answersText(
+  answers: Record<string, string>,
+  questions?: { id: string; question: string }[],
+  lang: Lang = 'fr',
+): string {
+  const byId = new Map((questions ?? []).map((q) => [q.id, q.question]));
+  const [qLabel, aLabel] = lang === 'fr' ? ['Question', 'Réponse'] : ['Question', 'Answer'];
   const lines = Object.entries(answers)
     .filter(([, v]) => v.trim() !== '')
-    .map(([k, v]) => `${k}: ${v.trim()}`);
+    .map(([k, v]) =>
+      byId.has(k)
+        ? `${qLabel} : ${byId.get(k)}
+${aLabel} : ${v.trim()}`
+        : `${k}: ${v.trim()}`,
+    );
   return capAtLine(lines.join('\n'), MAX_ANSWERS_CHARS);
 }
 
@@ -104,13 +115,14 @@ export async function rewriteCv(
   findings: Finding[],
   answers: Record<string, string>,
   outLang: Lang,
+  questions?: { id: string; question: string }[],
 ): Promise<string> {
   const cvText = capAtLine(cv.text, MAX_CV_CHARS);
   const base = [
     fenceUntrusted('cv', cvText),
     fenceUntrusted('offer', offerText(offer)),
     fenceUntrusted('findings', findingsText(findings)),
-    fenceUntrusted('answers', answersText(answers)),
+    fenceUntrusted('answers', answersText(answers, questions, outLang)),
   ].join('\n\n');
   const system = rewriteSystem(outLang);
   const ask = async (user: string): Promise<string> =>

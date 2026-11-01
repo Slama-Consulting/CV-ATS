@@ -1,6 +1,7 @@
 import type { AiClient } from './client';
 import { tFor } from '../i18n';
 import { parseJsonObject } from './json';
+import { norm } from '../core/normalize';
 import { MAX_CV_CHARS, MAX_OFFER_CHARS, capAtLine, fenceUntrusted } from './untrusted';
 import {
   AiError,
@@ -59,19 +60,6 @@ function buildSystem(room: ReviewRoom, lang: Lang): string {
     'Reply in English. Reply only with JSON: {"verdict":"HIRE"|"MAYBE"|"PASS","findings":[{"quote":"…","problem":"…","severity":1-5}],"note":"…"}.',
     'Every "quote" must be copied VERBATIM from the resume (an exact line or fragment). "severity": 5 = reason to reject, 1 = nitpick. 3 to 6 findings, worst first. "note" is optional (one sentence).',
   ].join('\n\n');
-}
-
-// Lowercase, strip accents, unify quotes/dashes, collapse whitespace.
-export function norm(s: string): string {
-  return s
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/[‘’ʼ`]/g, "'")
-    .replace(/[“”]/g, '"')
-    .replace(/[‐-―]/g, '-')
-    .replace(/\s+/g, ' ')
-    .trim();
 }
 
 function bad(msg: string): AiError {
