@@ -1,6 +1,6 @@
 # Moteur local de recherche
 
-Petit serveur Node qui tourne **sur votre machine**, à côté du site. Il sert le site construit (`dist/`) et lui permet de lancer la recherche d'annonces avec un navigateur piloté (Playwright, ajouté à la tâche 9).
+Petit serveur Node qui tourne **sur votre machine**, à côté du site. Il sert le site construit (`dist/`) et lui permet de lancer la recherche d'annonces sur Free-Work avec un navigateur piloté (Playwright, Chromium).
 
 ## Périmètre : Free-Work uniquement
 
@@ -16,13 +16,25 @@ Prérequis : Node >= 22.
 
 ```bash
 npm run build                      # à la racine : produit dist/
-cd engine
-npm install                        # une seule fois (outils de test et TypeScript)
-# Tâche 9 : npx playwright install chromium
-# Tâche 9 : node --import tsx src/main.ts   (écrit main.ts et le script « engine » de la racine)
+npm --prefix engine install        # une seule fois (outils, TypeScript, Playwright)
+npx --prefix engine playwright install chromium   # une seule fois : télécharge le Chromium de Playwright
+npm run engine                     # à la racine : démarre le moteur
 ```
 
+Sans `dist/`, le moteur s'arrête avec un message qui demande de lancer `npm run build` d'abord.
+
 Le moteur écoute sur `http://127.0.0.1:8787`. Si le port est pris, il s'arrête avec un message qui le dit.
+
+## Ce que lit le moteur, et comment
+
+Une seule source : Free-Work (`kind: 'engine'` dans le catalogue). Les autres sites restent des liens que vous ouvrez vous-même.
+
+- Chromium propre à chaque lancement : **pas** votre profil, **pas** vos cookies, identité par défaut du navigateur (rien n'est masqué ni imité), pas de proxy.
+- Au plus **50 annonces** par lecture (même si la recherche en demande plus) et **3 pages** de résultats ; **1 seconde au moins** entre deux pages ; **90 secondes** au plus pour la source.
+- Une page d'annonce n'est ouverte que si le titre de la carte contient un mot-clé d'un intitulé demandé, et seulement jusqu'au plafond.
+- Rien n'est téléchargé que le HTML : images, polices, médias et feuilles de style sont bloqués.
+- Ne visite jamais `/login`, `/logout` ni `/fw-deals`.
+- À la moindre page de vérification anti-robot, mur de connexion ou réponse 401, 403 ou 429 : la lecture de Free-Work **s'arrête aussitôt** (`source_error`, raison `blocked`), sans nouvel essai ni contournement. Délai dépassé : `timeout`. Page méconnaissable (aucune annonce reconnue sur une page non vide) : `changed`.
 
 ## Le jeton
 
@@ -55,4 +67,4 @@ npx vitest run
 npx tsc --noEmit -p .
 ```
 
-Le moteur n'importe que des **types** depuis `../src/search/` (`import type`) ; Playwright n'entre jamais dans le build du site.
+Le moteur n'importe que des **types** depuis `../src/search/` (`import type`) ; Playwright n'entre jamais dans le build du site. Les tests n'ouvrent jamais de navigateur ni de site : ils utilisent un navigateur factice et des pages enregistrées (`tests/fixtures/`, vraies pages publiques de Free-Work du 2026-11-01, scripts retirés, plus deux pages écrites à la main : `blocked.html`, `login-wall.html`).

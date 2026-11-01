@@ -55,9 +55,17 @@ describe('DEFAULT_SOURCES', () => {
     }
   });
 
-  it('no site is an engine (engine/SOURCES.md), LinkedIn included', () => {
-    expect(DEFAULT_SOURCES.every((s) => s.kind === 'link')).toBe(true);
-    expect(DEFAULT_SOURCES.find((s) => s.label === 'LinkedIn')?.kind).toBe('link');
+  it('exactly Free-Work is an engine (decision of Walid, engine/SOURCES.md); every other site is a link', () => {
+    expect(DEFAULT_SOURCES.filter((s) => s.kind === 'engine').map((s) => s.label)).toEqual(['Free-Work']);
+    for (const l of ['LinkedIn', 'APEC', 'Upwork', 'Indeed', 'Comet', 'Welcome to the Jungle']) {
+      expect(DEFAULT_SOURCES.find((s) => s.label === l)?.kind).toBe('link');
+    }
+  });
+
+  it('Free-Work keeps its link template (the page can still open it)', () => {
+    const fw = DEFAULT_SOURCES.find((s) => s.label === 'Free-Work')!;
+    expect(fw.id).toBe('free-work');
+    expect(fw.urlTemplate).toBe('https://www.free-work.com/fr/tech-it/jobs?query={mots}&contracts=contractor');
   });
 
   it('is immutable at the top level', () => {

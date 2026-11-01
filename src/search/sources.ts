@@ -29,10 +29,12 @@ function frozen(list: LinkSource[]): readonly LinkSource[] {
   return Object.freeze(list.map((s) => Object.freeze({ ...s })));
 }
 
-// kind stays 'link' everywhere: no site clearly allows automated reading
-// (engine/SOURCES.md, 2026-11-01).
+// kind is 'link' everywhere except Free-Work: by decision of Walid (2026-11-01, personal
+// use, the risk of the site's terms is his) the local engine reads Free-Work only.
+// APEC (terms forbid robots), Upwork, LinkedIn and the rest stay links
+// (engine/SOURCES.md).
 export const DEFAULT_SOURCES: readonly LinkSource[] = frozen([
-  { id: 'free-work', label: 'Free-Work', kind: 'link', freelance: true, urlTemplate: 'https://www.free-work.com/fr/tech-it/jobs?query={mots}&contracts=contractor' },
+  { id: 'free-work', label: 'Free-Work', kind: 'engine', freelance: true, urlTemplate: 'https://www.free-work.com/fr/tech-it/jobs?query={mots}&contracts=contractor' },
   // APEC: motsCles redirects to q; see engine/SOURCES.md
   { id: 'apec', label: 'APEC', kind: 'link', freelance: false, urlTemplate: 'https://www.apec.fr/candidat/recherche-emploi.html/emploi?q={mots}' },
   { id: 'comet', label: 'Comet', kind: 'link', freelance: true, homeUrl: 'https://www.comet.co/' },

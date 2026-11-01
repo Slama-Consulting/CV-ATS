@@ -9,7 +9,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "engine": "npm --prefix engine run start"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.135.0",
