@@ -29,6 +29,20 @@ export function shouldBlockResource(resourceType: string): boolean {
   return BLOCKED_TYPES.has(resourceType);
 }
 
+/** Only free-work.com and its subdomains are ever contacted: no tracker, no third-party bundle. */
+export function isAllowedHost(url: string): boolean {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return h === 'free-work.com' || h.endsWith('.free-work.com');
+  } catch {
+    return false;
+  }
+}
+
+export function shouldBlockRequest(resourceType: string, url: string): boolean {
+  return shouldBlockResource(resourceType) || !isAllowedHost(url);
+}
+
 const DEFAULT_NAV_TIMEOUT_MS = 30_000;
 
 export async function openBrowser(): Promise<BrowserLike> {
@@ -37,7 +51,7 @@ export async function openBrowser(): Promise<BrowserLike> {
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ acceptDownloads: false, serviceWorkers: 'block' });
   await context.route('**/*', (route) => {
-    if (shouldBlockResource(route.request().resourceType())) return route.abort();
+    if (shouldBlockRequest(route.request().resourceType(), route.request().url())) return route.abort();
     return route.continue();
   });
   return {

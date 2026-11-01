@@ -386,3 +386,73 @@ describe('browser.ts', () => {
     expect(src).toMatch(/newContext\(/);
   });
 });
+
+describe('fix round 1: honest HTTP errors and empty results', () => {
+  it('503 with a verification page on page 1 => one blocked, nothing more', async () => {
+    const r = await run(() => ({ status: 503, html: BLOCKED }));
+    expect(errors(r)).toEqual([{ type: 'source_error', sourceId: ID, reason: 'blocked' }]);
+    expect(r.fb.gotos()).toHaveLength(1);
+    expect(r.events.some((e) => e.type === 'source_done')).toBe(false);
+  });
+
+  it('503 with a verification page on page 2 => blocked, no page 3, no source_done', async () => {
+    const r = await run((u) => (u === LIST_URL(1) ? { html: genPage(1, 3) } : { status: 503, html: BLOCKED }));
+    expect(errors(r)).toEqual([{ type: 'source_error', sourceId: ID, reason: 'blocked' }]);
+    expect(r.fb.gotos().filter(isList)).toEqual([LIST_URL(1), LIST_URL(2)]);
+    expect(r.events.some((e) => e.type === 'source_done')).toBe(false);
+    expect(listings(r)).toHaveLength(3);
+  });
+
+  it('a plain 500 on page 1 => changed', async () => {
+    const r = await run(() => ({ status: 500, html: '<html><body>Erreur</body></html>' }));
+    expect(errors(r)).toEqual([{ type: 'source_error', sourceId: ID, reason: 'changed' }]);
+  });
+
+  it('a plain 500 on page 2 => source_error, never a silent source_done', async () => {
+    const r = await run((u) => (u === LIST_URL(1) ? { html: genPage(1, 3) } : { status: 500, html: '<html><body>Erreur</body></html>' }));
+    expect(errors(r)).toEqual([{ type: 'source_error', sourceId: ID, reason: 'changed' }]);
+    expect(r.events.some((e) => e.type === 'source_done')).toBe(false);
+    expect(r.fb.gotos().filter(isList)).toHaveLength(2);
+  });
+
+  it('the no-results phrase only in a footer + zero cards => changed', async () => {
+    const html = '<html><body><main><h1>Missions</h1></main><footer><p>Aucune offre ne vous convient ? Créez une alerte.</p></footer></body></html>';
+    const r = await run(() => ({ html }));
+    expect(errors(r)).toEqual([{ type: 'source_error', sourceId: ID, reason: 'changed' }]);
+  });
+
+  it('the no-results phrase inside <main> + zero cards => done with 0', async () => {
+    const html = '<html><body><main><h1>Missions</h1><p>Aucune mission ne correspond à votre recherche.</p></main><footer>x</footer></body></html>';
+    const r = await run(() => ({ html }));
+    expect(r.events.at(-1)).toEqual({ type: 'source_done', sourceId: ID, count: 0 });
+  });
+});
+
+describe('fix round 1: detail failures and keywords', () => {
+  it('after the first network failure on a detail page, no more detail pages; cards still sent', async () => {
+    const r = await run((u) => (isList(u) ? { html: genPage(1, 5, (i) => `Android ${i}`) } : { throws: 'net::ERR_CONNECTION_RESET' }));
+    expect(r.fb.gotos().filter((u) => !isList(u))).toHaveLength(1);
+    expect(listings(r)).toHaveLength(5);
+    expect(r.events.at(-1)).toEqual({ type: 'source_done', sourceId: ID, count: 5 });
+  });
+
+  it('keywords come only from the titles actually searched (the first 3)', async () => {
+    const r = await run(
+      (u) => (isList(u) ? { html: genPage(1, 2, () => 'Poste Zebulon') } : { html: DETAIL }),
+      req({ titles: ['Android', 'Kotlin', 'Compose', 'Zebulon'] }),
+    );
+    expect(r.fb.gotos().filter((u) => !isList(u))).toEqual([]);
+  });
+
+  it('logs the real error message and maps a missing Chromium to a clear French message', async () => {
+    const logs: string[] = [];
+    const runner = createFreeWorkRunner({
+      openBrowser: async () => {
+        throw new Error("browserType.launch: Executable doesn't exist at C:/x/chrome.exe\n secret path");
+      },
+      log: (m) => logs.push(m),
+    });
+    await expect(runner(ID, req(), () => {}, new AbortController().signal)).rejects.toThrow();
+    expect(logs).toEqual(["Free-Work : Chromium n'est pas installé : npx playwright install chromium"]);
+  });
+});

@@ -244,9 +244,17 @@ export function looksBlocked(html: string): boolean {
 
 const NO_RESULTS = /aucune (?:mission|offre|annonce)|aucun resultat|(?<![\d.,])0 (?:mission|offre|resultat)/;
 
-function saysNoResults(html: string): boolean {
+/**
+ * The "no result" phrase only counts inside the results area (<main>: its headings and
+ * paragraphs), never in a footer or a banner ("aucune offre ne vous convient ? ...").
+ * The real empty-results page has not been observed live (see SOURCES.md).
+ */
+export function saysNoResults(html: string): boolean {
   try {
-    return NO_RESULTS.test(fold(squash(textOf(parseHtml(html)))).slice(0, 50_000));
+    const main = findFirst(parseHtml(html), (e) => e.tag === 'main');
+    if (!main) return false;
+    const parts = findAll(main, (e) => e.tag === 'h1' || e.tag === 'h2' || e.tag === 'h3' || e.tag === 'p').map((e) => textOf(e));
+    return NO_RESULTS.test(fold(squash(parts.join(' '))).slice(0, 20_000));
   } catch {
     return false;
   }
@@ -291,7 +299,18 @@ function keywordsOf(titles: string[]): string[] {
 
 // ---------------------------------------------------------------- runner
 
+/** A short French message for the failures a user can fix; the raw message otherwise (first line, capped). */
+export function describeError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (/Executable doesn't exist|browserType\.launch|playwright install|Failed to launch/i.test(raw)) {
+    return "Chromium n'est pas installé : npx playwright install chromium";
+  }
+  return raw.split('\n')[0]!.slice(0, 300);
+}
+
 export interface FreeWorkDeps {
+  /** Where the real error message of a failed run is written. Default: console.error. */
+  log?: (message: string) => void;
   openBrowser?: () => Promise<BrowserLike>;
   /** Waits `ms`, or returns early when `signal` aborts. Replaced by a recorder in tests. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -299,7 +318,7 @@ export interface FreeWorkDeps {
   detailBudgetMs?: number;
 }
 
-function realSleep(ms: number, signal?: AbortSignal): Promise<void> {
+export function realSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise<void>((resolve) => {
     if (signal?.aborted) return resolve();
     const t = setTimeout(done, ms);
@@ -319,6 +338,7 @@ export function createFreeWorkRunner(deps: FreeWorkDeps = {}): SourceRunner {
   const sleep = deps.sleep ?? realSleep;
   const timeoutMs = deps.timeoutMs ?? SOURCE_TIMEOUT_MS;
   const detailBudgetMs = deps.detailBudgetMs ?? DETAIL_BUDGET_MS;
+  const log = deps.log ?? ((m: string) => console.error(m));
 
   return async (id: string, req: SearchRequest, emit: (e: EngineEvent) => void, signal: AbortSignal): Promise<void> => {
     if (id !== FREEWORK_SOURCE_ID) throw new Error(`Source non prise en charge : ${id}`);
@@ -368,6 +388,9 @@ export function createFreeWorkRunner(deps: FreeWorkDeps = {}): SourceRunner {
       if (ctl.signal.aborted && timedOut && !signal.aborted) {
         safeEmit({ type: 'source_error', sourceId: FREEWORK_SOURCE_ID, reason: 'timeout' });
       }
+    } catch (err) {
+      if (!signal.aborted) log(`Free-Work : ${describeError(err)}`);
+      throw err;
     } finally {
       finished = true;
       clearTimeout(timer);
@@ -400,7 +423,7 @@ async function readAll(
   const titles = [...new Set(req.titles.map((t) => t.trim()).filter(Boolean))].slice(0, MAX_LIST_PAGES);
   if (titles.length === 0 || cap === 0) return { kind: 'done', count: 0 };
   const pagesPerTitle = Math.max(1, Math.floor(MAX_LIST_PAGES / titles.length));
-  const keywords = keywordsOf(req.titles);
+  const keywords = keywordsOf(titles);
 
   const page: PageLike = await browser.newPage();
   let loads = 0;
@@ -431,6 +454,7 @@ async function readAll(
   }
 
   const done = new Set<string>();
+  let detailFailed = false; // after one network failure on a detail page, no more detail pages
   const finished = new Set<number>(); // title indexes whose results are over
   let count = 0;
 
@@ -448,9 +472,10 @@ async function readAll(
       if (!res) return { kind: 'done', count };
       if (refused(res)) return { kind: 'error', reason: 'blocked' };
       if (res.status !== null && res.status >= 400) {
-        if (p === 1 && count === 0) throw new Error(`Free-Work a répondu ${res.status}`);
-        finished.add(t);
-        continue;
+        // A challenge or WAF page can come with any 4xx/5xx: a block signal wins.
+        if (looksBlocked(res.html)) return { kind: 'error', reason: 'blocked' };
+        // Any other HTTP error is never a silent "done".
+        return { kind: 'error', reason: 'changed' };
       }
       const cards = parseFreeWorkList(res.html);
       if (cards.length === 0) {
@@ -467,13 +492,14 @@ async function readAll(
         done.add(card.id);
         const listing = card;
         const wanted = keywords.some((k) => fold(card.title).includes(k));
-        if (wanted && Date.now() - ctx.startedAt < ctx.detailBudgetMs) {
+        if (wanted && !detailFailed && Date.now() - ctx.startedAt < ctx.detailBudgetMs) {
           let detailPage: Loaded | null = null;
           try {
             detailPage = await load(card.url!);
           } catch {
             if (signal.aborted) return { kind: 'done', count };
             detailPage = null; // a failed detail page is not fatal: the card is still sent
+            detailFailed = true;
           }
           if (signal.aborted) return { kind: 'done', count };
           if (detailPage) {

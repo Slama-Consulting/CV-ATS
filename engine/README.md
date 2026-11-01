@@ -33,6 +33,9 @@ Une seule source : Free-Work (`kind: 'engine'` dans le catalogue). Les autres si
 - Au plus **50 annonces** par lecture (même si la recherche en demande plus) et **3 pages** de résultats ; **1 seconde au moins** entre deux pages ; **90 secondes** au plus pour la source.
 - Une page d'annonce n'est ouverte que si le titre de la carte contient un mot-clé d'un intitulé demandé, et seulement jusqu'au plafond.
 - Rien n'est téléchargé que le HTML : images, polices, médias et feuilles de style sont bloqués.
+- Seul `free-work.com` (et ses sous-domaines) est contacté : toute requête vers un autre hôte (traqueurs, bibliothèques tierces) est annulée.
+- Une page d'erreur HTTP (4xx/5xx) n'est jamais traitée comme une fin normale : signes de vérification anti-robot → `blocked`, sinon `changed`.
+- **Page de résultats vides jamais observée en direct** : la phrase « aucune mission… » n'est cherchée que dans la zone principale de la page. À faire par Walid : lancer une recherche absurde (mot sans résultat), enregistrer la page comme fixture et vérifier que le moteur répond `source_done` à 0 et non `changed`.
 - Ne visite jamais `/login`, `/logout` ni `/fw-deals`.
 - À la moindre page de vérification anti-robot, mur de connexion ou réponse 401, 403 ou 429 : la lecture de Free-Work **s'arrête aussitôt** (`source_error`, raison `blocked`), sans nouvel essai ni contournement. Délai dépassé : `timeout`. Page méconnaissable (aucune annonce reconnue sur une page non vide) : `changed`.
 
