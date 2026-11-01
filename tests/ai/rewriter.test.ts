@@ -131,11 +131,19 @@ describe('rewriteCv', () => {
     expect(list.length).toBeLessThanOrEqual(2100);
   });
 
-  it('does not delete a target company named in the offer', async () => {
+  it('does not delete a target company named in the offer after a weak cue', async () => {
+    const o: Offer = { text: 'Rejoignez Globex.', lang: 'fr' };
+    const { client } = fake(['Chef de projet motivé pour Globex.']);
+    const out = await rewriteCv(client, cv, o, findings, {}, 'fr');
+    expect(out).toBe('Chef de projet motivé pour Globex.');
+  });
+
+  it('M-10: "chez <hiring company>" is an invented job even when the offer names it', async () => {
     const o: Offer = { text: 'Rejoignez Globex.', lang: 'fr' };
     const { client } = fake(['Chef de projet chez Globex.']);
     const out = await rewriteCv(client, cv, o, findings, {}, 'fr');
-    expect(out).toBe('Chef de projet chez Globex.');
+    expect(out).not.toContain('Globex');
+    expect(out).toContain('[À COMPLÉTER :');
   });
 });
 

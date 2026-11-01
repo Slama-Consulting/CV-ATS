@@ -163,15 +163,25 @@ describe('employer cue tightening and minor fixes (round 2)', () => {
     expect(f('Product Manager', 'Product Manager at Hooli', {}, 'Nous cherchons un profil Hooli')).toEqual([]);
   });
 
-  it('keeps chez unconditional', () => {
+  it('keeps chez unconditional, and the offer never whitelists it (M-10)', () => {
     expect(f('Chef de projet', 'Chef de projet chez Globex', {})).toEqual(['Globex']);
     expect(f('Dev', 'Travail chez Globex', {})).toEqual(['Globex']);
-    expect(f('Dev', 'Travail chez Globex', {}, 'Globex recrute')).toEqual([]);
+    // "Développeur chez <the hiring company>" claims a job the CV never had.
+    expect(f('Dev', 'Travail chez Globex', {}, 'Globex recrute')).toEqual(['Globex']);
+    expect(f('Dev', 'Développeur chez Globex', {}, 'Rejoignez Globex')).toEqual(['Globex']);
   });
 
-  it('does not flag SEP names present in the offer', () => {
+  it('the offer never whitelists "@" or a dash after a job title (M-10)', () => {
     expect(f('Manager', 'Manager - Remote', {})).toEqual(['Remote']);
-    expect(f('Manager', 'Manager - Remote', {}, 'Poste Remote')).toEqual([]);
+    expect(f('Manager', 'Manager - Remote', {}, 'Poste Remote')).toEqual(['Remote']);
+    expect(f('Dev', 'Développeur @Globex', {}, 'Globex recrute')).toEqual(['Globex']);
+    expect(f('Dev', 'Développeur — Globex', {}, 'Globex recrute')).toEqual(['Globex']);
+  });
+
+  it('the offer still whitelists the weak cues pour / for / à / at (M-10)', () => {
+    expect(f('Dev', 'Développeur pour Globex', {}, 'Globex recrute')).toEqual([]);
+    expect(f('Dev', 'Developer for Globex', {}, 'Globex is hiring')).toEqual([]);
+    expect(f('Dev', 'Développeur pour Globex', {})).toEqual(['Globex']);
   });
 
   it('extraKnown never whitelists numbers', () => {

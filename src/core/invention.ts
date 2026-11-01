@@ -233,25 +233,36 @@ function hasJobWord(prefix: string): boolean {
   return (norm(prefix).match(/[\p{L}]+/gu) ?? []).some((w) => JOB_WORD_RES.some((re) => re.test(w)));
 }
 
+interface KnownNames {
+  norm: string;
+  words: Set<string>;
+}
+
+function knownNames(text: string): KnownNames {
+  const masked = mask(text);
+  return { norm: norm(masked), words: wordSet(masked) };
+}
+
 function nameSpans(masked: string, source: string, extraKnown: string): Span[] {
-  const sourceNorm = norm(mask(`${source}
-${extraKnown}`));
-  const known = wordSet(mask(`${source}
-${extraKnown}`));
-  const novel = (w: string): boolean =>
+  // The offer (extraKnown) only excuses the WEAK cues (pour/for/à/at): "Développeur
+  // pour Globex" may describe the target job, but "chez Globex", "@Globex" or
+  // "Développeur — Globex" claim an employer, so only the CV and answers count there.
+  const strict = knownNames(source);
+  const lenient = extraKnown.trim() ? knownNames(`${source}\n${extraKnown}`) : strict;
+  const novel = (w: string, known: KnownNames): boolean =>
     norm(w)
       .split(/['’-]/)
       .filter(Boolean)
-      .some((p) => !known.has(p) && !ALLOW.has(p));
+      .some((p) => !known.words.has(p) && !ALLOW.has(p));
 
   const out = new Map<number, Span>();
-  const consider = (name: string, start: number): void => {
+  const consider = (name: string, start: number, known: KnownNames): void => {
     const clean = name.replace(/[&'’-]+$/, '');
     const words = clean.split(/[ \u00a0]+/).filter((w) => w !== '&');
     if (words.length === 0 || STOP_FIRST.has(norm(words[0]))) return;
     if (words.every((w) => ALLOW.has(norm(w)))) return;
-    if (sourceNorm.includes(norm(clean))) return;
-    if (!words.some(novel)) return;
+    if (known.norm.includes(norm(clean))) return;
+    if (!words.some((w) => novel(w, known))) return;
     out.set(start, {
       token: clean,
       start,
@@ -262,17 +273,18 @@ ${extraKnown}`));
 
   for (const m of masked.matchAll(CUE_RE)) {
     const name = m[2] ?? m[3];
-    if (m[1] && m[1].toLowerCase() !== 'chez') {
+    const weak = m[1] !== undefined && m[1].toLowerCase() !== 'chez';
+    if (weak) {
       const lineStart = masked.lastIndexOf('\n', m.index!) + 1;
       if (!hasJobWord(masked.slice(lineStart, m.index!))) continue;
     }
-    consider(name, m.index! + m[0].length - name.length);
+    consider(name, m.index! + m[0].length - name.length, weak ? lenient : strict);
   }
   let offset = 0;
   for (const line of masked.split('\n')) {
     for (const m of line.matchAll(SEP_RE)) {
       if (!hasJobWord(line.slice(0, m.index!))) continue;
-      consider(m[1], offset + m.index! + m[0].length - m[1].length);
+      consider(m[1], offset + m.index! + m[0].length - m[1].length, strict);
     }
     offset += line.length + 1;
   }
@@ -297,7 +309,8 @@ function scan(
  * Numbers, dates, phones and cue-introduced employer names present in `rewritten`
  * but in neither `original` nor `answers`.
  *
- * `extraKnown` (the job offer) only whitelists employer-name checks, never numbers.
+ * `extraKnown` (the job offer) only whitelists names after the weak cues ("pour",
+ * "for", "à", "at"), never after "chez", "@" or a dash after a job title, and never numbers.
  *
  * Known limits:
  * - The numeric check is SET MEMBERSHIP, not contextual: a changed number whose new
