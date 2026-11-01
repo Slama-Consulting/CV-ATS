@@ -46,18 +46,26 @@ const ALLOW = new Set(
     'allemand german arabe arabic italien italian ' +
     // FR/EN country and city equivalents
     'allemagne germany tunisie tunisia londres london munich munchen espagne spain italie italy ' +
-    'suisse switzerland belgique belgium etats unis united states royaume uni kingdom france'
+    'suisse switzerland belgique belgium etats unis united states royaume uni kingdom france ' +
+    'maroc morocco algerie algeria egypte egypt pays bas netherlands geneve geneva bruxelles ' +
+    'brussels lisbonne lisbon vienne vienna tunis sfax sousse casablanca alger algiers caire cairo'
   ).split(/\s+/),
 );
 const STOP_FIRST = new Set('le la les l un une des du de the a an'.split(' '));
-const JOB_WORDS = new Set(
-  (
-    'chef responsable manager ingenieur engineer developpeur developer directeur director lead ' +
-    'consultant analyste analyst assistant stagiaire intern coordinateur coordinator specialist ' +
-    'designer architecte architect technicien technician owner officer head administrateur ' +
-    'administrator comptable accountant commercial charge programmer recruiter recruteur associate'
-  ).split(' '),
-);
+// Job-title stems, matched on whole normalized words (prefix only where the stem cannot
+// start an unrelated word: "engineering", "expertise", "architecture" must not match).
+const JOB_WORD_RES: RegExp[] = [
+  /^ingenieur/, /^developpeu/, /^consultant/, /^direct(eur|rice)/, /^director/, /^chef/,
+  /^responsable/, /^charge(e|es|s)?$/, /^technicien/, /^technician/, /^analystes?$/,
+  /^analysts?$/, /^architectes?$/, /^architects?$/, /^administrat(eur|rice|or)/,
+  /^stagiaire/, /^stages?$/, /^alternan/, /^apprentie?s?$/, /^apprentices?$/, /^freelance/,
+  /^expert(e|es|s)?$/, /^assistante?s?$/, /^assistants?$/, /^manager/, /^engineers?$/,
+  /^developers?$/, /^designers?$/, /^scientists?$/, /^intern(s|ship|ships)?$/, /^lead(er)?s?$/,
+  /^heads?$/, /^officers?$/, /^specialist/, /^specialiste/, /^coordinat(eur|rice|or)s?$/,
+  /^associates?$/, /^trainees?$/, /^contractors?$/, /^advis[eo]rs?$/, /^programmers?$/,
+  /^recruiters?$/, /^recruteurs?$/, /^comptables?$/, /^accountants?$/, /^commercial$/,
+  /^owners?$/,
+];
 
 const PLACEHOLDER_RE = /\[(?:À COMPLÉTER|A COMPLETER|TO COMPLETE)[^\]]*\]/gi;
 const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
@@ -212,7 +220,7 @@ const NAME_SRC =
 // "chez" and "@" are unconditional; "pour/for/à/at" also introduce countries, cities, teams,
 // tools, so they count only when a job-title word appears earlier on the same line.
 const CUE_RE = new RegExp(
-  String.raw`(?<![\p{L}\d])(chez|à|pour|at|for)[ \u00a0]+(${NAME_SRC})|@(${NAME_SRC})`,
+  String.raw`(?<![\p{L}\d])([Cc]hez|à|pour|at|for)[ \u00a0]+(${NAME_SRC})|@(${NAME_SRC})`,
   'gu',
 );
 const SEP_RE = new RegExp(String.raw`(?:^|[ \u00a0])[—–|-][ \u00a0]+(${NAME_SRC})`, 'gu');
@@ -222,7 +230,7 @@ function wordSet(text: string): Set<string> {
 }
 
 function hasJobWord(prefix: string): boolean {
-  return (norm(prefix).match(/[\p{L}]+/gu) ?? []).some((w) => JOB_WORDS.has(w));
+  return (norm(prefix).match(/[\p{L}]+/gu) ?? []).some((w) => JOB_WORD_RES.some((re) => re.test(w)));
 }
 
 function nameSpans(masked: string, source: string, extraKnown: string): Span[] {
@@ -254,7 +262,7 @@ ${extraKnown}`));
 
   for (const m of masked.matchAll(CUE_RE)) {
     const name = m[2] ?? m[3];
-    if (m[1] && m[1] !== 'chez') {
+    if (m[1] && m[1].toLowerCase() !== 'chez') {
       const lineStart = masked.lastIndexOf('\n', m.index!) + 1;
       if (!hasJobWord(masked.slice(lineStart, m.index!))) continue;
     }

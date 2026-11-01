@@ -190,3 +190,27 @@ describe('employer cue tightening and minor fixes (round 2)', () => {
     expect(f('Le 2019-12-03', 'Le 3 December 2019', {})).toEqual([]);
   });
 });
+
+describe('widened job-title gate (round 3)', () => {
+  const f = findInventions;
+  it('catches real titles with stems, feminine forms and internships', () => {
+    expect(f('Logiciel.', 'Ingénieure logiciel à Capgemini', {})).toEqual(['Capgemini']);
+    expect(f('Stage.', 'Stage à Capgemini', {})).toEqual(['Capgemini']);
+    expect(f('Internship.', 'Internship at Acme', {})).toEqual(['Acme']);
+    expect(f('Software.', 'Software Engineer at X', {})).toEqual(['X']);
+  });
+  it('does not match unrelated words by prefix', () => {
+    expect(f('Python.', 'Expertise pour Python et architecture pour Germany', {})).toEqual([]);
+    expect(f('Python.', 'Engineering for Germany, Management at Berlin', {})).toEqual([]);
+    expect(f('Python.', 'Développeuse web pour Python', {})).toEqual([]);
+  });
+  it('checks a line-initial "Chez"', () => {
+    expect(f('Dev.', 'Chez Globex', {})).toEqual(['Globex']);
+    expect(f('Dev, Globex.', 'Chez Globex', {})).toEqual([]);
+  });
+  it('handles cities after a job title', () => {
+    expect(f('Chef de projet, Tunis.', 'Chef de projet à Tunis', {})).toEqual([]);
+    expect(f('Dev.', 'Chef de projet à Tunis', {})).toEqual([]);
+    expect(f('Dev.', 'Engineer at Casablanca, manager à Le Caire, developer at Geneva', {})).toEqual([]);
+  });
+});
