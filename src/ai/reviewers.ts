@@ -1,5 +1,6 @@
 import type { AiClient } from './client';
 import { tFor } from '../i18n';
+import { MAX_CV_CHARS, MAX_OFFER_CHARS, capAtLine, fenceUntrusted } from './untrusted';
 import {
   AiError,
   type ExtractedDoc,
@@ -114,7 +115,16 @@ function parseReply(raw: string): { verdict: Verdict; findings: RawFinding[]; no
 }
 
 function topThird(text: string): string {
-  return text.slice(0, Math.max(1, Math.ceil(text.length / 3)));
+  const cut = text.slice(0, Math.max(1, Math.ceil(text.length / 3)));
+  if (cut.length === text.length || text[cut.length] === '\n') return cut;
+  const nl = cut.lastIndexOf('\n');
+  return nl > 0 ? cut.slice(0, nl) : cut;
+}
+
+function isGrounded(quote: string, haystack: string): boolean {
+  const q = norm(quote);
+  if (q.length < 8 && q.split(' ').filter(Boolean).length < 2) return false;
+  return haystack.includes(q);
 }
 
 export async function runRoom(
@@ -124,9 +134,13 @@ export async function runRoom(
   offer: Offer,
   lang: Lang,
 ): Promise<RoomResult> {
-  const cvText = room === 'recruiter' ? topThird(cv.text) : cv.text;
-  const offerText = `${offer.title ? `${offer.title}\n` : ''}${offer.text}`;
-  const user = `<cv>\n${cvText}\n</cv>\n\n<offer>\n${offerText}\n</offer>`;
+  const fullCv = capAtLine(cv.text, MAX_CV_CHARS);
+  const cvText = room === 'recruiter' ? topThird(fullCv) : fullCv;
+  const offerText = capAtLine(
+    `${offer.title ? `${offer.title}\n` : ''}${offer.text}`,
+    MAX_OFFER_CHARS,
+  );
+  const user = `${fenceUntrusted('cv', cvText)}\n\n${fenceUntrusted('offer', offerText)}`;
   const raw = await client.complete({
     system: buildSystem(room, lang),
     user,
@@ -134,20 +148,23 @@ export async function runRoom(
     maxTokens: 1500,
   });
   const parsed = parseReply(raw);
-  const haystack = norm(cv.text);
+  const haystack = norm(fullCv);
   const flaggedBy = PERSONAS[room].map((k) => tFor(lang, k));
   const findings: Finding[] = parsed.findings
-    .filter((f) => {
-      const q = norm(f.quote);
-      return q.length > 0 && haystack.includes(q);
-    })
+    .filter((f) => isGrounded(f.quote, haystack))
     .map((f) => ({
       quote: f.quote.trim(),
       problem: f.problem.trim(),
       flaggedBy: [...flaggedBy],
       severity: f.severity,
     }));
-  return { room, verdict: parsed.verdict, findings, raw: parsed };
+  return {
+    room,
+    verdict: parsed.verdict,
+    findings,
+    droppedCount: parsed.findings.length - findings.length,
+    raw: parsed,
+  };
 }
 
 const WEIGHT: Record<string, number> = { HIRE: 1, MAYBE: 0.5, PASS: 0 };

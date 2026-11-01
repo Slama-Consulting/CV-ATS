@@ -32,6 +32,8 @@ export interface RoomResult {
   room: RoomId;
   verdict: string;
   findings: Finding[];
+  /** Model findings discarded because their quote was not grounded in the CV. */
+  droppedCount?: number;
   raw?: unknown;
 }
 
