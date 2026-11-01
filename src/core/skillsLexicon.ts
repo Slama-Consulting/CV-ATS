@@ -78,7 +78,7 @@ export const SKILLS: ReadonlyArray<readonly string[]> = [
   // Finance / accounting / legal / HR
   ['comptabilité', 'accounting'], ['contrôle de gestion', 'management control', 'controlling'],
   ['audit'], ['fiscalité', 'taxation'], ['trésorerie', 'treasury'], ['consolidation'],
-  ['IFRS'], ['US GAAP', 'GAAP'], ['analyse financière', 'financial analysis'], ['modélisation financière', 'financial modeling'],
+  ['IFRS'], ['US GAAP', 'GAAP'], ['FP&A', 'financial planning and analysis'], ['NetSuite'], ['CIMA'], ['analyse financière', 'financial analysis'], ['modélisation financière', 'financial modeling'],
   ['finance'], ['fintech'], ['paie', 'payroll'], ['recrutement', 'recruiting', 'recruitment'],
   ['ressources humaines', 'human resources', 'RH', 'HR'], ['droit du travail', 'labor law'],
   ['droit des affaires', 'business law'], ['conformité', 'compliance'], ['RGPD', 'GDPR'],

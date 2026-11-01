@@ -3,6 +3,10 @@ import { CAPITALISED_FORMS, EXACT_CASE_FORMS, SKILLS } from './skillsLexicon';
 import { NOISE_EN, NOISE_FR } from './keywordNoise';
 
 const MAX_KEYWORDS = 30;
+/** Non-lexicon terms are extras: at most this many, and only strong ones (I-4). */
+const MAX_EXTRAS = 8;
+/** An extra that is neither capitalised mid-sentence nor after ':' needs this score. */
+const MIN_EXTRA_SCORE = 2;
 const DEGRADED_WORDS = 40;
 const DEGRADED_CAP = 15;
 
@@ -88,9 +92,10 @@ interface Tok {
 
 function tokenize(text: string): Tok[] {
   const out: Tok[] = [];
-  for (const m of text.matchAll(/[\p{L}\p{N}+#]+/gu)) {
+  // "&" only inside a token: "FP&A" and "R&D" stay whole, "Marketing & Sales" splits.
+  for (const m of text.matchAll(/[\p{L}\p{N}+#]+(?:&[\p{L}\p{N}+#]+)*/gu)) {
     const surface = m[0];
-    const norm = stripAccents(surface.toLowerCase()).replace(/[^a-z0-9+#]/g, '');
+    const norm = stripAccents(surface.toLowerCase()).replace(/[^a-z0-9+#&]/g, '');
     if (norm.length === 0 || /^\d+$/.test(norm)) continue;
     out.push({ surface, norm, key: stem(norm), index: m.index ?? 0 });
   }
@@ -298,17 +303,37 @@ function concepts(text: string): Concept[] {
 }
 
 /**
+ * True when the concept IS a whole list item: "Outils : Looker, Qonto." or
+ * "- Qonto". A word inside a longer item ("audit technique, choix des mots") is not.
+ */
+function isListItem(text: string, start: number, end: number): boolean {
+  let i = start - 1;
+  while (i >= 0 && /[ \t\u00a0]/.test(text[i])) i--;
+  const before = i < 0 ? '\n' : text[i];
+  let j = end;
+  while (j < text.length && /[ \t\u00a0]/.test(text[j])) j++;
+  const after = j >= text.length ? '\n' : text[j];
+  // A dash or bullet opens an item only after a space or a line start ("mots-clés" is one word).
+  const bullet = /[•·*\-–—]/.test(before) && (i === 0 || /\s/.test(text[i - 1]));
+  return (bullet || /[:,;/(]/.test(before)) && /[,;./)\n\r]/.test(after);
+}
+
+/**
  * Ranks offer concepts by score = sum over occurrences of a weight:
  * lexicon skills ×3, capitalised mid-sentence (non-lexicon) ×1.5, in a list
  * line or after ':' ×1.3, verb inflection (non-lexicon) ×0.2. Stop words and
  * posting boilerplate are dropped. Ties keep first-occurrence order.
+ *
+ * The list is NOT filled up to MAX_KEYWORDS: every lexicon skill is kept, but a
+ * non-lexicon term (an "extra") must be capitalised mid-sentence or be a whole
+ * list item at least once, or reach MIN_EXTRA_SCORE; at most MAX_EXTRAS extras are kept.
  */
 function rank(text: string, lang: Lang): { key: string; label: string }[] {
   const stop = lang === 'fr' ? STOP_FR : STOP_EN;
   const noise = NOISE[lang];
   const verbs = VERB[lang];
   const lineAt = lineIndex(text);
-  const freq = new Map<string, { score: number; first: number; label: string }>();
+  const freq = new Map<string, { score: number; first: number; label: string; lexicon: boolean; strong: boolean }>();
   concepts(text).forEach((c, idx) => {
     if (c.key.length < 2 || c.weak) return;
     if (!c.lexicon) {
@@ -323,12 +348,24 @@ function rank(text: string, lang: Lang): { key: string; label: string }[] {
     if (!c.lexicon && !capital && c.norm !== undefined && verbs.some((r) => r.test(c.norm as string))) {
       w *= W_VERB;
     }
+    const strong = capital || isListItem(text, c.tok.index, c.end);
     const e = freq.get(c.key);
-    if (e) e.score += w;
-    else freq.set(c.key, { score: w, first: idx, label: c.label });
+    if (e) {
+      e.score += w;
+      e.strong ||= strong;
+    } else {
+      freq.set(c.key, { score: w, first: idx, label: c.label, lexicon: c.lexicon, strong });
+    }
   });
+  let extras = 0;
   return [...freq.entries()]
     .sort((a, b) => b[1].score - a[1].score || a[1].first - b[1].first)
+    .filter(([, e]) => {
+      if (e.lexicon) return true;
+      if (!e.strong && e.score < MIN_EXTRA_SCORE) return false;
+      extras += 1;
+      return extras <= MAX_EXTRAS;
+    })
     .slice(0, MAX_KEYWORDS)
     .map(([key, e]) => ({ key, label: e.label }));
 }

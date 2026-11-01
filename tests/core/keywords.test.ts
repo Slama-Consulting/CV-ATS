@@ -6,6 +6,7 @@ import {
   compareKeywords,
   SYNONYMS,
 } from '../../src/core/keywords';
+import { SKILLS } from '../../src/core/skillsLexicon';
 import type { Offer } from '../../src/types';
 
 const longPad = Array.from({ length: 45 }, () => 'bla').join(' ');
@@ -32,12 +33,14 @@ describe('extractKeywords', () => {
   });
 
   it('ranks by frequency, ties by first occurrence, max 30', () => {
-    expect(extractKeywords('zeta alpha alpha beta', 'en')).toEqual([
+    // I-4: a plain word now needs two occurrences (or capital / list item) to count.
+    expect(extractKeywords('zeta zeta alpha alpha alpha beta beta', 'en')).toEqual([
       'alpha',
       'zeta',
       'beta',
     ]);
-    const many = Array.from({ length: 50 }, (_, i) => `terme${i}x`).join(' ');
+    // I-4: only lexicon skills can fill the list; 40 of them are capped at 30.
+    const many = SKILLS.slice(0, 40).map((f) => f[0]).join(', ');
     expect(extractKeywords(many, 'fr')).toHaveLength(30);
   });
 
@@ -57,7 +60,8 @@ describe('SYNONYMS', () => {
 describe('compareKeywords', () => {
   it('matches regardless of accents/case/plurals', () => {
     const r = compareKeywords(
-      offer(`Certifications en Python ${longPad}`, 'fr'),
+      // I-4: "certification" appears twice (a lone plain word is not a keyword any more).
+      offer(`Certifications en Python. Certification exigée. ${longPad}`, 'fr'),
       'certification python',
     );
     expect(r.matched).toContain('python');
@@ -66,7 +70,8 @@ describe('compareKeywords', () => {
 
   it('EN offer + FR CV: shared tech terms matched, EN-only missing, no collapse', () => {
     const o = offer(
-      `We need a developer with Python, Docker and SQL experience. Strong ownership, stakeholder alignment. ${longPad}`,
+      // I-4: "developer" twice, so the plain synonym still ranks.
+      `We need a developer with Python, Docker and SQL experience. Developer first. Strong ownership, stakeholder alignment. ${longPad}`,
       'en',
     );
     const cv =
@@ -82,7 +87,8 @@ describe('compareKeywords', () => {
 
   it('FR offer + EN CV: shared tech terms and synonyms matched', () => {
     const o = offer(
-      `Nous cherchons un développeur React et Docker, avec gestion de projet et esprit d'équipe. ${longPad}`,
+      // I-4: "développeur" twice, so the plain synonym still ranks.
+      `Nous cherchons un développeur React et Docker, avec gestion de projet et esprit d'équipe. Poste de développeur. ${longPad}`,
       'fr',
     );
     const cv = 'Software developer. React, Docker. Project management. Team player.';
@@ -112,7 +118,8 @@ describe('compareKeywords', () => {
   });
 
   it('partial coverage is rounded', () => {
-    const r = compareKeywords(offer(`alpha beta gamma ${longPad}`, 'en'), 'alpha beta bla');
+    // I-4: alpha/beta/gamma written as list items, so they count as keywords.
+    const r = compareKeywords(offer(`Tools: alpha, beta, gamma. ${longPad}`, 'en'), 'alpha beta bla');
     // alpha beta gamma bla -> 3/4
     expect(r.scoreOutOf30).toBe(Math.round(0.75 * 30));
   });
@@ -152,21 +159,22 @@ describe('stop words and stemming', () => {
     expect(k).toEqual(['python']);
     expect(extractKeywords('does python', 'en')).toEqual(['python']);
     for (const bad of ['dan', 'san', 'alor', 'avon', 'tre', 'doe']) {
-      expect(extractKeywords(`${bad}`, 'fr')).not.toEqual([]); // sanity: stems themselves are not stop words
+      expect(extractKeywords(`${bad} ${bad}`, 'fr')).not.toEqual([]); // sanity: stems themselves are not stop words (twice: I-4)
     }
   });
 
   it('aligns singular and plural', () => {
     expect(extractKeywords('technologie technologies', 'fr')).toHaveLength(1);
-    expect(extractKeywords('size sizes', 'en')).toHaveLength(1);
+    expect(extractKeywords('Specs: size, sizes.', 'en')).toHaveLength(1); // "size" reads as an -ize verb: list items (I-4)
     expect(extractKeywords('cache caches', 'en')).toHaveLength(1);
-    expect(extractKeywords('optimize optimizes', 'en')).toHaveLength(1);
+    expect(extractKeywords('Tasks: optimize, optimizes.', 'en')).toHaveLength(1); // list items (I-4)
     expect(extractKeywords('match matches', 'en')).toHaveLength(1);
   });
 
   it('keeps final s on known tech names', () => {
-    expect(extractKeywords('canvas canva', 'en')).toHaveLength(2);
-    expect(extractKeywords('pandas panda', 'en')).toHaveLength(2);
+    // list items, so plain words count (I-4)
+    expect(extractKeywords('Tools: canvas, canva.', 'en')).toHaveLength(2);
+    expect(extractKeywords('Tools: pandas, panda.', 'en')).toHaveLength(2);
   });
 });
 
@@ -219,9 +227,10 @@ describe('keyword quality on realistic postings', () => {
   });
 
   it('verb inflections rank below nouns of equal frequency', () => {
-    const fr = extractKeywords('travaillerons proposez cartographie', 'fr');
-    expect(fr[0]).toBe(extractKeywords('cartographie', 'fr')[0]);
-    const en = extractKeywords('optimizing deployed warehouse', 'en');
+    // list items, so plain words count (I-4)
+    const fr = extractKeywords('Tâches : proposez, cartographie.', 'fr');
+    expect(fr[0]).toBe(extractKeywords('Tâches : cartographie.', 'fr')[0]);
+    const en = extractKeywords('Tasks: optimizing, deployed, warehouse.', 'en');
     expect(en[0]).toBe('warehouse');
   });
 
@@ -343,5 +352,66 @@ describe('smoke-test regression: French "vous" verb forms are not keywords', () 
     expect(labels).not.toContain('maîtrisez');
     expect(labels).not.toContain('travaillez');
     expect(labels).toContain('kubernetes');
+  });
+});
+
+describe('I-4: a short, clean keyword list (no noisy tail)', () => {
+  const read = (f: string) =>
+    readFileSync(fileURLToPath(new URL(`../fixtures/offers/${f}`, import.meta.url)), 'utf8');
+  const n = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+  const NOISE_SEEN = [
+    'suivre', 'performances', 'comptes', 'france', 'campagnes', 'acquisition',
+    'prepare', 'monthly', 'management', 'maintain', 'models', 'fp', 'financial', 'analyst',
+  ];
+  const labelsOf = (f: string, lang: 'fr' | 'en') => compareKeywords(offer(read(f), lang), '').missingLabels.map(n);
+
+  it('FR digital-marketing posting: the skills are in the top 15', () => {
+    // SEO is first written « référencement naturel (SEO) »: that spelling is its label.
+    const r = compareKeywords(offer(read('fr-digital-marketing.txt'), 'fr'), '');
+    const top = [...r.missingLabels.slice(0, 15).map(n), ...r.missing.slice(0, 15)];
+    for (const skill of ['seo', 'google analytics', 'mailchimp', 'photoshop', 'google ads']) {
+      expect(top, skill).toContain(skill);
+    }
+    // Shopify is named once, in prose (no list bonus): it is kept, but ranks lower.
+    expect(r.missing).toContain('shopify');
+  });
+
+  it('EN financial-analyst posting: the skills are in the top 15', () => {
+    const l = labelsOf('en-financial-analyst.txt', 'en');
+    for (const skill of ['forecasting', 'ifrs', 'power bi', 'acca', 'netsuite', 'fp&a']) {
+      expect(l.slice(0, 15), skill).toContain(skill);
+    }
+  });
+
+  it('none of the observed noise words appears anywhere in the returned keywords', () => {
+    for (const [f, lang] of [
+      ['fr-digital-marketing.txt', 'fr'],
+      ['en-financial-analyst.txt', 'en'],
+      ['fr-dev-fullstack.txt', 'fr'],
+      ['en-data-engineer.txt', 'en'],
+    ] as const) {
+      const all = [...labelsOf(f, lang), ...extractKeywords(read(f), lang)];
+      for (const bad of NOISE_SEEN) expect(all, `${f}: ${bad}`).not.toContain(bad);
+    }
+  });
+
+  it('does not fill up to 30: lexicon hits plus at most 8 extras', () => {
+    const many = Array.from({ length: 50 }, (_, i) => `terme${i}x terme${i}x`).join(' ');
+    expect(extractKeywords(many, 'fr')).toHaveLength(8);
+    const k = extractKeywords(`Python Docker ${many}`, 'fr');
+    expect(k.slice(0, 2)).toEqual(['python', 'docker']);
+    expect(k).toHaveLength(10);
+  });
+
+  it('a lone ordinary word is not a keyword; capitalised mid-sentence or after ":" it can be', () => {
+    expect(extractKeywords('nous aimons la cartographie', 'fr')).toEqual([]);
+    expect(extractKeywords('Nous utilisons Looker Studio et Qonto', 'fr')).toContain('qonto');
+    expect(extractKeywords('Outils : cartographie', 'fr')).toHaveLength(1);
+  });
+
+  it('keeps "&" inside tokens: FP&A and R&D are one keyword each', () => {
+    const r = compareKeywords(offer(`Équipe FP&A et R&D. ${longPad}`, 'fr'), '');
+    expect(r.missingLabels).toEqual(expect.arrayContaining(['FP&A', 'R&D']));
+    expect(r.missingLabels.map(n)).not.toContain('fp');
   });
 });

@@ -37,7 +37,19 @@ export const NOISE_FR: readonly string[] = (
   'pratique méthode méthodes outil outils solution solutions fonctionnalité fonctionnalités ' +
   'produit service services chose choses moyen moyens objectif objectifs besoin besoins ' +
   'curieux curieuse dynamique sérieux sérieuse fiable fiables principal intéressant intéressante ' +
-  'chaîne chaînes oral orale écrit écrite international internationale général générale'
+  'chaîne chaînes oral orale écrit écrite international internationale général générale ' +
+  // generic verbs, nouns and adjectives seen in posting tails (final review I-4)
+  'suivre suivez suivi suivie performance performances compte comptes campagne campagnes acquisition ' +
+  'site sites piloter pilotage gérer créer concevoir construire mettre place envoyer animer ' +
+  'quotidien quotidienne hebdomadaire hebdomadaires mensuel mensuelle mensuels annuel annuelle ' +
+  'trimestre trimestriel semestre direction directrice directeur responsabilité lien chiffre affaires ' +
+  'un deux trois quatre cinq six sept huit neuf dix douze quinze vingt ' +
+  'janvier février mars avril juin juillet août septembre octobre novembre décembre ' +
+  // places
+  'france paris lyon marseille bordeaux lille toulouse nantes nice rennes strasbourg montpellier ' +
+  'belgique bruxelles suisse genève luxembourg canada montréal europe européen européenne monde ' +
+  // job-title words
+  'analyste chargé chargée poste stagiaire sommes êtes'
 ).split(/\s+/).filter(Boolean);
 
 export const NOISE_EN: readonly string[] = (
@@ -61,5 +73,18 @@ export const NOISE_EN: readonly string[] = (
   'about us our you your what who how why we they etc clean reliable fully long term self starter ' +
   'flexible hours competitive learning budget environment culture values range wide variety ' +
   'various multiple different other key core main overall high quality world global international ' +
-  'eu europe us usa uk head part parts thing things way ways'
+  'eu europe us usa uk head part parts thing things way ways ' +
+  // generic verbs, nouns and adjectives seen in posting tails (final review I-4)
+  'prepare prepares prepared preparing maintain maintains maintained maintaining model models ' +
+  'own owning lead leading develop developing improve improving present presenting understand ' +
+  'monthly weekly daily annual annually quarterly yearly business businesses process processes ' +
+  'operations operational analysis management account accounts close end cases case view ' +
+  'one two three four five six seven eight nine ten twelve fifteen twenty ' +
+  'january february march april may june july august september october november december ' +
+  // places
+  'london manchester birmingham leeds glasgow edinburgh bristol dublin ireland england scotland ' +
+  'wales britain america york paris berlin amsterdam ' +
+  // job-title words
+  'financial analyst analysts manager managers ' +
+  'organised organized accurate confident comfortable proactive motivated'
 ).split(/\s+/).filter(Boolean);
