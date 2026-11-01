@@ -30,4 +30,7 @@ export const en: Record<string, string> = {
   'persona.ceo': 'CEO',
   'persona.colleague': 'Teammate',
   'persona.rival': 'Rival applicant',
+
+  // --- Rédacteur ---
+  'writer.placeholder': 'TO COMPLETE: value to confirm',
 };

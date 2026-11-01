@@ -1,5 +1,6 @@
 import type { AiClient } from './client';
 import { tFor } from '../i18n';
+import { parseJsonObject } from './json';
 import { MAX_CV_CHARS, MAX_OFFER_CHARS, capAtLine, fenceUntrusted } from './untrusted';
 import {
   AiError,
@@ -73,12 +74,6 @@ export function norm(s: string): string {
     .trim();
 }
 
-function stripFences(raw: string): string {
-  const t = raw.trim();
-  const m = /^```[a-zA-Z]*\s*([\s\S]*?)\s*```$/.exec(t);
-  return m ? m[1].trim() : t;
-}
-
 function bad(msg: string): AiError {
   return new AiError('bad_response', msg);
 }
@@ -90,14 +85,7 @@ interface RawFinding {
 }
 
 function parseReply(raw: string): { verdict: Verdict; findings: RawFinding[]; note?: string } {
-  let data: unknown;
-  try {
-    data = JSON.parse(stripFences(raw));
-  } catch {
-    throw bad('invalid JSON');
-  }
-  if (typeof data !== 'object' || data === null || Array.isArray(data)) throw bad('not an object');
-  const o = data as Record<string, unknown>;
+  const o = parseJsonObject(raw);
   const verdict =
     typeof o.verdict === 'string' ? (o.verdict.trim().toUpperCase() as Verdict) : undefined;
   if (!verdict || !VERDICTS.includes(verdict)) throw bad('invalid verdict');
