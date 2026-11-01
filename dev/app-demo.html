@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>App demo (dev)</title>
+  </head>
+  <body>
+    <!-- DEV ONLY. Query: ?prefill=1&key=1 (fake key, scripted full run), &writer=fail, &lang=en, &step=ms -->
+    <div id="app"></div>
+    <script type="module">
+      import { startAppDemo } from '/src/ui/demo.ts';
+      startAppDemo();
+    </script>
+  </body>
+</html>

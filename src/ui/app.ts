@@ -1,0 +1,472 @@
+// Application shell and state machine: input → running (scene) → results ⇄ editor.
+// Every external effect (client, pipeline, extraction, scene, print, confirm,
+// storage) goes through AppDeps so tests run with fakes, no network, no timers.
+import { createClient, type AiClient } from '../ai/client';
+import { MAX_CV_CHARS, MAX_OFFER_CHARS } from '../ai/untrusted';
+import { ExtractError, extractDocument, extractFromText } from '../core/extract';
+import { compareKeywords } from '../core/keywords';
+import { detectLangConfident } from '../core/lang';
+import { getLang, setLang, t } from '../i18n';
+import { runPipeline, type PipelineEvent } from '../pipeline/pipeline';
+import { AiError, type ExtractedDoc, type Lang, type Offer } from '../types';
+import { focusHeading, h } from './dom';
+import { countPlaceholders, renderMarkdown } from './markdown';
+import { exportPdf } from './pdfExport';
+import { renderEditor } from './screens/editor';
+import { renderInput, type InputView } from './screens/input';
+import { renderResults } from './screens/results';
+import { renderRunning, type RunningView } from './screens/running';
+import { mountScene } from './screens/scene';
+import type { AppState, Msg, RunState, Screen, ScreenView, Tab } from './state';
+
+export interface SceneLike {
+  handle(e: PipelineEvent): void;
+  destroy(): void;
+}
+
+export interface AppDeps {
+  createClient(apiKey: string): AiClient;
+  runPipeline: typeof runPipeline;
+  extractDocument(file: File): Promise<ExtractedDoc>;
+  mountScene(root: HTMLElement): SceneLike;
+  exportPdf(html: string): void;
+  confirm(message: string): boolean;
+  /** May throw (private mode, blocked storage): every access is guarded. */
+  storage(): Storage | undefined;
+}
+
+export interface AppContext {
+  getClient(): AiClient | undefined;
+  getUiLang(): Lang;
+  getOutLang(): Lang;
+}
+
+export type ModelCvMount = (root: HTMLElement, ctx: AppContext) => void;
+
+let modelMount: ModelCvMount | undefined;
+
+/** Task 12 registers the "reformat to a model" screen here. */
+export function registerModelCvScreen(mount: ModelCvMount | undefined): void {
+  modelMount = mount;
+}
+
+export const KEY_STORAGE = 'cvpanel.apiKey';
+export const MIN_ROOM_MS = 1500;
+
+// Cost estimate: 3 review rooms + writer questions + rewrite + 3 re-check rooms,
+// each sending the capped CV and offer plus the prompt itself.
+const CALLS = 8;
+const PROMPT_OVERHEAD_CHARS = 3000;
+const OUTPUT_TOKENS = 6 * 1500 + 1000 + 4000;
+const TITLE_MAX_CHARS = 80;
+const TITLE_MAX_WORDS = 8;
+const URL_ONLY = /^(https?:\/\/|www\.)\S+$/i;
+
+function defaultDeps(): AppDeps {
+  return {
+    createClient,
+    runPipeline,
+    extractDocument: (f) => extractDocument(f),
+    mountScene: (root) => mountScene(root),
+    exportPdf,
+    confirm: (m) => window.confirm(m),
+    storage: () => window.localStorage,
+  };
+}
+
+export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { destroy(): void } {
+  const deps: AppDeps = { ...defaultDeps(), ...partial };
+
+  const store = {
+    get(): string | null {
+      try {
+        return deps.storage()?.getItem(KEY_STORAGE) ?? null;
+      } catch {
+        return null;
+      }
+    },
+    set(v: string): void {
+      try {
+        deps.storage()?.setItem(KEY_STORAGE, v);
+      } catch {
+        // storage unavailable: the key simply stays in memory
+      }
+    },
+    remove(): void {
+      try {
+        deps.storage()?.removeItem(KEY_STORAGE);
+      } catch {
+        // nothing to do
+      }
+    },
+  };
+
+  const stored = store.get();
+  const state: AppState = {
+    screen: 'input',
+    tab: 'analyze',
+    key: stored ?? '',
+    remember: stored !== null,
+    cvText: '',
+    offerText: '',
+    offerLink: '',
+    outLang: getLang(),
+    outLangTouched: false,
+    editorText: '',
+  };
+
+  let cached: { key: string; client: AiClient } | undefined;
+  function getClient(): AiClient | undefined {
+    const key = state.key.trim();
+    if (!key) return undefined;
+    if (cached?.key !== key) cached = { key, client: deps.createClient(key) };
+    return cached.client;
+  }
+
+  const ctx: AppContext = {
+    getClient,
+    getUiLang: () => getLang(),
+    getOutLang: () => state.outLang,
+  };
+
+  // --- Shell ---
+  const skip = h('a', { class: 'skip-link', href: '#main' });
+  const brandName = h('span', { class: 'brand__name' });
+  const langGroup = h('div', { class: 'lang-toggle', role: 'group' });
+  const langButtons = (['fr', 'en'] as const).map((l) =>
+    h(
+      'button',
+      { type: 'button', class: 'lang-toggle__btn', 'data-lang': l, lang: l, onclick: () => switchLang(l) },
+      l.toUpperCase(),
+    ),
+  );
+  langGroup.append(...langButtons);
+  const header = h(
+    'header',
+    { class: 'app-header' },
+    h('div', { class: 'app-header__inner' }, h('p', { class: 'brand' }, h('span', { class: 'brand__mark', 'aria-hidden': 'true' }), brandName), langGroup),
+  );
+  const main = h('main', { id: 'main', class: 'app-main', tabindex: -1 });
+  const credit = h('p', {});
+  const privacy = h('p', {});
+  const footer = h('footer', { class: 'app-footer' }, h('div', { class: 'app-footer__inner' }, privacy, credit));
+  const shell = h('div', { class: 'app' }, skip, header, main, footer);
+  root.replaceChildren(shell);
+
+  function relabelShell(): void {
+    const lang = getLang();
+    document.documentElement.lang = lang;
+    document.title = t('app.title');
+    skip.textContent = t('ui.skip');
+    brandName.textContent = t('app.title');
+    langGroup.setAttribute('aria-label', t('ui.lang.group'));
+    for (const b of langButtons) {
+      const l = b.dataset.lang as Lang;
+      b.setAttribute('aria-pressed', String(l === lang));
+      b.setAttribute('aria-label', t(`ui.lang.${l}`));
+    }
+    credit.textContent = t('ui.footer.credit');
+    privacy.textContent = t('ui.footer.privacy');
+  }
+
+  // --- Screens ---
+  let view: ScreenView | undefined;
+  let scene: SceneLike | undefined;
+  let runToken = 0;
+
+  function show(screen: Screen, focus = true): void {
+    view?.destroy?.();
+    state.screen = screen;
+    view = build(screen);
+    main.replaceChildren(view.el);
+    if (focus) focusHeading(view.heading);
+  }
+
+  function build(screen: Screen): ScreenView {
+    if (screen === 'input') return buildInput();
+    if (screen === 'results') {
+      return renderResults(state.run!, { download, edit: () => show('editor'), restart });
+    }
+    if (screen === 'editor') {
+      return renderEditor(state.editorText, {
+        changed: (text) => {
+          state.editorText = text;
+        },
+        download,
+        back: () => show('results'),
+        restart,
+      });
+    }
+    throw new Error(`screen ${screen} is built by startRun`);
+  }
+
+  function inputView(): InputView | undefined {
+    return state.screen === 'input' ? (view as InputView) : undefined;
+  }
+
+  function refreshInput(): void {
+    if (!state.outLangTouched) state.outLang = defaultOutLang();
+    inputView()?.refresh();
+  }
+
+  function buildInput(): InputView {
+    return renderInput(state, {
+      pickFile,
+      removeFile: () => {
+        state.cvFile = undefined;
+        refreshInput();
+      },
+      edited: () => {
+        if (state.formError) state.formError = undefined;
+        refreshInput();
+      },
+      setOutLang: (l) => {
+        state.outLang = l;
+        state.outLangTouched = true;
+      },
+      submit,
+      selectTab,
+      mountModel,
+      costLine,
+      setKey: (v) => {
+        state.key = v;
+        state.keyStatus = undefined;
+        if (state.remember) {
+          if (v.trim()) store.set(v.trim());
+          else store.remove();
+        }
+        refreshInput();
+      },
+      setRemember: (on) => {
+        state.remember = on;
+        if (on && state.key.trim()) store.set(state.key.trim());
+        if (!on) store.remove();
+      },
+      test: testKey,
+    });
+  }
+
+  function selectTab(tab: Tab): void {
+    state.tab = tab;
+    inputView()?.setTab(tab);
+  }
+
+  function mountModel(panel: HTMLElement): void {
+    if (modelMount) {
+      modelMount(panel, ctx);
+    } else {
+      panel.replaceChildren(h('div', { class: 'card soon' }, h('p', { class: 'soon__text' }, t('ui.model.soon'))));
+    }
+  }
+
+  function costLine(): string {
+    const client = getClient();
+    if (!client) return t('ui.cost.free');
+    const cvChars = Math.min(currentCvText().length, MAX_CV_CHARS);
+    const offerChars = Math.min(state.offerText.trim().length, MAX_OFFER_CHARS);
+    const eur = client.estimateCostEur(CALLS * (cvChars + offerChars + PROMPT_OVERHEAD_CHARS), OUTPUT_TOKENS);
+    const fmt = new Intl.NumberFormat(getLang() === 'fr' ? 'fr-FR' : 'en-GB', {
+      style: 'currency',
+      currency: 'EUR',
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    const cost = eur < 0.01 ? `< ${fmt.format(0.01)}` : fmt.format(eur);
+    return t('ui.cost.estimate', { cost });
+  }
+
+  function currentCvText(): string {
+    const f = state.cvFile;
+    if (f?.status === 'ok' && f.doc?.hasText) return f.doc.text;
+    return state.cvText.trim();
+  }
+
+  async function pickFile(file: File): Promise<void> {
+    const entry: AppState['cvFile'] = { name: file.name, status: 'reading' };
+    state.cvFile = entry;
+    state.formError = undefined;
+    refreshInput();
+    try {
+      const doc = await deps.extractDocument(file);
+      if (state.cvFile !== entry) return;
+      entry.status = 'ok';
+      entry.doc = doc;
+    } catch (e) {
+      if (state.cvFile !== entry) return;
+      entry.status = 'error';
+      if (e instanceof ExtractError) {
+        entry.error = e.kind;
+        entry.pages = e.pages;
+      } else {
+        entry.error = 'failed';
+      }
+    }
+    refreshInput();
+  }
+
+  async function testKey(): Promise<void> {
+    const client = getClient();
+    if (!client) {
+      state.keyStatus = { tone: 'err', msg: { key: 'ui.key.empty' } };
+      refreshInput();
+      return;
+    }
+    const key = state.key;
+    state.keyStatus = { tone: 'busy', msg: { key: 'ui.key.testing' } };
+    refreshInput();
+    let status: AppState['keyStatus'];
+    try {
+      await client.probe();
+      status = { tone: 'ok', msg: { key: 'ui.key.ok' } };
+    } catch (e) {
+      // Only the error kind is shown: server messages may echo request details.
+      const kind = e instanceof AiError ? e.kind : 'network';
+      status = { tone: 'err', msg: { key: `ui.key.error.${kind}` } };
+    }
+    if (state.key !== key) return;
+    state.keyStatus = status;
+    refreshInput();
+  }
+
+  // --- Validation and launch ---
+  function resolveCv(): { doc: ExtractedDoc } | { error: Msg & { field?: string } } {
+    const f = state.cvFile;
+    if (f?.status === 'reading') return { error: { key: 'ui.error.cvReading', field: 'cv-file' } };
+    if (f?.status === 'ok' && f.doc?.hasText) return { doc: f.doc };
+    const text = state.cvText.trim();
+    if (text) {
+      const doc = extractFromText(text);
+      return doc.hasText ? { doc } : { error: { key: 'ui.error.cvTooShort', field: 'cv-text' } };
+    }
+    if (f) return { error: { key: 'ui.error.cvUnreadable', field: 'cv-text' } };
+    return { error: { key: 'ui.error.noCv', field: 'cv-text' } };
+  }
+
+  function resolveOffer(): { offer: Offer; titleOnly: boolean } | { error: Msg & { field?: string } } {
+    const text = state.offerText.trim();
+    if (URL_ONLY.test(text) || (!text && state.offerLink.trim())) {
+      return { error: { key: 'ui.error.offerUrl', field: 'offer-text' } };
+    }
+    if (!text) return { error: { key: 'ui.error.noOffer', field: 'offer-text' } };
+    const lang = detectLangConfident(text) ?? state.outLang;
+    const titleOnly =
+      !text.includes('\n') && text.length <= TITLE_MAX_CHARS && text.split(/\s+/).length <= TITLE_MAX_WORDS;
+    return titleOnly ? { offer: { text: '', title: text, lang }, titleOnly } : { offer: { text, lang }, titleOnly };
+  }
+
+  function fail(error: Msg & { field?: string }): void {
+    state.formError = error;
+    refreshInput();
+    if (error.field) root.querySelector<HTMLElement>(`#${error.field}`)?.focus();
+  }
+
+  function submit(): void {
+    const cv = resolveCv();
+    if ('error' in cv) return fail(cv.error);
+    const offer = resolveOffer();
+    if ('error' in offer) return fail(offer.error);
+    state.formError = undefined;
+    const kw = compareKeywords(offer.offer, cv.doc.text);
+    const client = getClient();
+    state.run = {
+      cv: cv.doc,
+      offer: offer.offer,
+      hasKey: client !== undefined,
+      titleOnly: offer.titleOnly,
+      degraded: kw.degraded,
+      missingLabels: kw.missingLabels,
+      findings: [],
+      roomErrors: [],
+    };
+    state.editorText = '';
+    startRun(state.run, client);
+  }
+
+  function startRun(run: RunState, client: AiClient | undefined): void {
+    const token = ++runToken;
+    view?.destroy?.();
+    state.screen = 'running';
+    const v = renderRunning(!client);
+    view = v;
+    main.replaceChildren(v.el);
+    scene = deps.mountScene(v.sceneRoot);
+    v.destroy = () => {
+      scene?.destroy();
+      scene = undefined;
+    };
+    focusHeading(v.heading);
+
+    const live = () => token === runToken;
+    const emit = (e: PipelineEvent) => {
+      if (!live()) return;
+      scene?.handle(e);
+      if (e.type === 'room_done' && e.room === 'reportScore') run.findings = e.result.findings;
+      if (e.type === 'room_error') {
+        if (e.room === 'writer') run.writerError = e.error.kind;
+        else run.roomErrors.push(e.error.kind);
+      }
+      if (e.type === 'finished') {
+        run.result = { score: e.score, before: e.before, cv: e.cv };
+        state.editorText = e.cv;
+        v.showDone(() => show('results'));
+      }
+    };
+    const ask = (qs: Parameters<RunningView['askQuestions']>[0]) => (live() ? v.askQuestions(qs) : Promise.resolve({}));
+
+    Promise.resolve()
+      .then(() =>
+        deps.runPipeline(
+          { cv: run.cv, offer: run.offer, client, outLang: state.outLang, minRoomMs: MIN_ROOM_MS, uiLang: getLang() },
+          emit,
+          ask,
+        ),
+      )
+      .catch(() => undefined)
+      .then(() => {
+        if (live() && !run.result) v.showFailed(restart);
+      });
+  }
+
+  function restart(): void {
+    runToken++;
+    show('input');
+  }
+
+  function download(): void {
+    const n = countPlaceholders(state.editorText);
+    if (n > 0 && !deps.confirm(t('ui.editor.confirmTodo', { n }))) return;
+    deps.exportPdf(renderMarkdown(state.editorText).outerHTML);
+  }
+
+  // --- Language ---
+  function switchLang(l: Lang): void {
+    if (l === getLang()) return;
+    setLang(l);
+    relabelShell();
+    if (state.screen === 'running') {
+      (view as RunningView).relabel();
+    } else {
+      if (!state.outLangTouched) state.outLang = defaultOutLang();
+      show(state.screen, false);
+    }
+    root.querySelector<HTMLButtonElement>(`[data-lang="${l}"]`)?.focus();
+  }
+
+  /** The offer's language when it is clear, else the UI language. */
+  function defaultOutLang(): Lang {
+    const text = state.offerText.trim();
+    return (text && detectLangConfident(text)) || getLang();
+  }
+
+  relabelShell();
+  show('input', false);
+
+  return {
+    destroy() {
+      runToken++;
+      view?.destroy?.();
+      view = undefined;
+      shell.remove();
+    },
+  };
+}
