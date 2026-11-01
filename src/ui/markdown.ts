@@ -127,3 +127,15 @@ export function renderMarkdown(md: string, doc: Document = document): HTMLElemen
   }
   return root;
 }
+
+/**
+ * Screen previews only (never the PDF export): the CV's own headings sit below the
+ * page's h1 in the outline, so an assistive-tech heading list stays one h1 deep.
+ * Visual styling is unchanged (it keys on the tag, not the level).
+ */
+export function nestUnderPageHeading(root: Element): Element {
+  for (const hd of Array.from(root.querySelectorAll('h1, h2, h3, h4'))) {
+    hd.setAttribute('aria-level', String(Number(hd.tagName.slice(1)) + 1));
+  }
+  return root;
+}

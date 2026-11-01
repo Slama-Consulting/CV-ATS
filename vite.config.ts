@@ -15,7 +15,12 @@ function devCspForHmr(): Plugin {
   };
 }
 
+// Relative asset URLs work on any static host and under any sub-path. A GitHub Pages
+// project site can pin an absolute path instead: BASE_PATH=/repo-name/ npm run build.
+const base = process.env.BASE_PATH?.trim() || './';
+
 export default defineConfig({
+  base,
   plugins: [devCspForHmr()],
   test: {
     environment: 'node',

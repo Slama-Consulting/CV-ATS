@@ -2,7 +2,7 @@
 // and a count of the [À COMPLÉTER] / [TO COMPLETE] items still to fill.
 import { t } from '../../i18n';
 import { h } from '../dom';
-import { countPlaceholders, renderMarkdown } from '../markdown';
+import { countPlaceholders, nestUnderPageHeading, renderMarkdown } from '../markdown';
 import type { ScreenView } from '../state';
 
 export interface EditorActions {
@@ -37,7 +37,7 @@ export function renderEditor(text: string, actions: EditorActions): ScreenView {
     const label = t('ui.editor.todo', { n });
     if (count.textContent !== label) count.textContent = label;
     count.classList.toggle('is-clear', n === 0);
-    preview.replaceChildren(renderMarkdown(source.value));
+    preview.replaceChildren(nestUnderPageHeading(renderMarkdown(source.value)));
   }
   source.addEventListener('input', () => {
     actions.changed(source.value);

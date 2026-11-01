@@ -23,7 +23,7 @@ import { AiError, type Lang, type Offer } from '../../types';
 import type { AppContext } from '../app';
 import { currentCvText, formatEur, loadCvFile, oversizeCv, resolveCvInput } from '../cvInput';
 import { field, focusHeading, h } from '../dom';
-import { countPlaceholders, renderMarkdown } from '../markdown';
+import { countPlaceholders, nestUnderPageHeading, renderMarkdown } from '../markdown';
 import { applyModelStyle, styleVars } from '../modelStyle';
 import type { CvFileState, Msg } from '../state';
 import { renderCvPicker } from './cvPicker';
@@ -509,7 +509,7 @@ export function mountModelCv(root: HTMLElement, ctx: AppContext, deps?: Partial<
       const n = countPlaceholders(source.value);
       count.textContent = t('ui.editor.todo', { n });
       count.classList.toggle('is-clear', n === 0);
-      preview.replaceChildren(renderMarkdown(source.value));
+      preview.replaceChildren(nestUnderPageHeading(renderMarkdown(source.value)));
     };
     source.addEventListener('input', () => {
       r.markdown = source.value;
