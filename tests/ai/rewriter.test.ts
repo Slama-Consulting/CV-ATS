@@ -118,4 +118,21 @@ describe('rewriteCv', () => {
     await rewriteCv(b.client, cv, offer, findings, { q1: '40 % de gain' }, 'fr');
     expect(b.calls[0].user).toContain('q1: 40 % de gain');
   });
+
+  it('bounds the retry prompt when many inventions are flagged', async () => {
+    const many = Array.from({ length: 200 }, (_, i) => `${1000 + i * 7}`).join(' ');
+    const { client, calls } = fake([`Chiffres : ${many}`, 'Rien.']);
+    await rewriteCv(client, cv, offer, findings, {}, 'fr');
+    expect(calls).toHaveLength(2);
+    const list = /<inventions>([\s\S]*?)<\/inventions>/.exec(String(calls[1].user))![1];
+    expect(list.split('\n').filter((l) => l.startsWith('- ')).length).toBeLessThanOrEqual(30);
+    expect(list.length).toBeLessThanOrEqual(2100);
+  });
+
+  it('does not delete a target company named in the offer', async () => {
+    const o: Offer = { text: 'Rejoignez Globex.', lang: 'fr' };
+    const { client } = fake(['Chef de projet chez Globex.']);
+    const out = await rewriteCv(client, cv, o, findings, {}, 'fr');
+    expect(out).toBe('Chef de projet chez Globex.');
+  });
 });

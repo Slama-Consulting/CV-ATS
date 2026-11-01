@@ -146,3 +146,47 @@ describe('precision fixes', () => {
     expect(f('Équipe de 3 personnes.', 'Équipe de 8 personnes.')).toEqual(['8']);
   });
 });
+
+describe('employer cue tightening and minor fixes (round 2)', () => {
+  const f = findInventions;
+
+  it('does not flag gated cues without a job-title word on the line', () => {
+    expect(f('Python, SQL.', 'Expertise pour Python et SQL.', {})).toEqual([]);
+    expect(f('Equipe.', 'Work for Germany.', {})).toEqual([]);
+    expect(f('Equipe.', 'Developer for Germany, based at München.', {})).toEqual([]);
+    expect(f('Chef de projet en Allemagne', 'Project manager for Germany', {})).toEqual([]);
+    expect(f('Chef de projet', 'Chef de projet à Londres, manager at London office', {})).toEqual([]);
+  });
+
+  it('flags an absent employer after a gated cue when a job word precedes', () => {
+    expect(f('Product Manager', 'Product Manager at Hooli', {})).toEqual(['Hooli']);
+    expect(f('Product Manager', 'Product Manager at Hooli', {}, 'Nous cherchons un profil Hooli')).toEqual([]);
+  });
+
+  it('keeps chez unconditional', () => {
+    expect(f('Chef de projet', 'Chef de projet chez Globex', {})).toEqual(['Globex']);
+    expect(f('Dev', 'Travail chez Globex', {})).toEqual(['Globex']);
+    expect(f('Dev', 'Travail chez Globex', {}, 'Globex recrute')).toEqual([]);
+  });
+
+  it('does not flag SEP names present in the offer', () => {
+    expect(f('Manager', 'Manager - Remote', {})).toEqual(['Remote']);
+    expect(f('Manager', 'Manager - Remote', {}, 'Poste Remote')).toEqual([]);
+  });
+
+  it('extraKnown never whitelists numbers', () => {
+    expect(f('Dev', 'Gain de 40 %', {}, 'objectif 40 %')).toEqual(['40 %']);
+  });
+
+  it('treats a long digit run as an amount too', () => {
+    expect(f('CA 120 000 000', 'CA 120M', {})).toEqual([]);
+    expect(f('CA 120M', 'CA 120 000 000', {})).toEqual([]);
+    expect(f('CA 120M', 'CA 120,000,000', {})).toEqual([]);
+    expect(f('CA 120M', 'CA 130 000 000', {})).toEqual(['130 000 000']);
+  });
+
+  it('does not flag the day of a numeric date written out', () => {
+    expect(f('Le 03/12/2019', 'Le 3 décembre 2019', {})).toEqual([]);
+    expect(f('Le 2019-12-03', 'Le 3 December 2019', {})).toEqual([]);
+  });
+});

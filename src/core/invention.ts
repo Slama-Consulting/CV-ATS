@@ -16,6 +16,8 @@ interface Span {
 interface DigitTok extends Span {
   /** Extra keys a known token makes known (e.g. the year of a date). */
   also: string[];
+  /** Alternative key under which a known value also makes this token known. */
+  alt?: string;
 }
 
 const MONTHS: Record<string, number> = {
@@ -41,7 +43,10 @@ const ALLOW = new Set(
   (
     Object.keys(MONTHS).join(' ') +
     ' present presente actuel current anglais english francais french espagnol spanish ' +
-    'allemand german arabe arabic italien italian'
+    'allemand german arabe arabic italien italian ' +
+    // FR/EN country and city equivalents
+    'allemagne germany tunisie tunisia londres london munich munchen espagne spain italie italy ' +
+    'suisse switzerland belgique belgium etats unis united states royaume uni kingdom france'
   ).split(/\s+/),
 );
 const STOP_FIRST = new Set('le la les l un une des du de the a an'.split(' '));
@@ -50,7 +55,7 @@ const JOB_WORDS = new Set(
     'chef responsable manager ingenieur engineer developpeur developer directeur director lead ' +
     'consultant analyste analyst assistant stagiaire intern coordinateur coordinator specialist ' +
     'designer architecte architect technicien technician owner officer head administrateur ' +
-    'administrator comptable accountant commercial charge'
+    'administrator comptable accountant commercial charge programmer recruiter recruteur associate'
   ).split(' '),
 );
 
@@ -118,12 +123,17 @@ function pad(n: number | string): string {
   return String(n).padStart(2, '0');
 }
 
+// A long digit run read as a phone is also an amount ("120 000 000" == "120M").
+function nForm(raw: string): string {
+  return `n:${String(Number(raw.replace(/\D/g, '')))}`;
+}
+
 function digitTokens(masked: string): DigitTok[] {
   const toks: DigitTok[] = [];
   let work = masked;
   const take = (
     re: RegExp,
-    make: (g: string[]) => { key: string; also: string[] } | null,
+    make: (g: string[]) => { key: string; also: string[]; alt?: string } | null,
   ): void => {
     work = work.replace(re, (...args: unknown[]) => {
       const m = args[0] as string;
@@ -131,21 +141,30 @@ function digitTokens(masked: string): DigitTok[] {
       const g = args.slice(1, args.length - 2) as string[];
       const r = make([m, ...g]);
       if (!r) return m;
-      toks.push({ token: m, start: offset, end: offset + m.length, key: r.key, also: r.also });
+      toks.push({
+        token: m,
+        start: offset,
+        end: offset + m.length,
+        key: r.key,
+        also: r.also,
+        alt: r.alt,
+      });
       return blank(m);
     });
   };
 
   take(PHONE_RE, (g) =>
-    isPhone(g[0]) ? { key: `p:${normPhone(g[0])}`, also: [] } : null,
+    isPhone(g[0])
+      ? { key: `p:${normPhone(g[0])}`, also: [nForm(g[0])], alt: nForm(g[0]) }
+      : null,
   );
   take(ISO_DATE_RE, (g) => ({
     key: `d:${g[1]}-${g[2]}-${g[3]}`,
-    also: [`y:${g[1]}`, `d:${g[1]}-${g[2]}`],
+    also: [`y:${g[1]}`, `d:${g[1]}-${g[2]}`, `n:${+g[3]}`],
   }));
   take(FULL_DATE_RE, (g) => ({
     key: `d:${g[3]}-${pad(g[2])}-${pad(g[1])}`,
-    also: [`y:${g[3]}`, `d:${g[3]}-${pad(g[2])}`],
+    also: [`y:${g[3]}`, `d:${g[3]}-${pad(g[2])}`, `n:${+g[1]}`],
   }));
   take(MONTH_YEAR_RE, (g) => {
     const mo = MONTHS[norm(g[1])];
@@ -182,6 +201,7 @@ function knownKeys(source: string): Set<string> {
 
 function isKnownDigit(t: DigitTok, known: Set<string>): boolean {
   if (known.has(t.key)) return true;
+  if (t.alt && known.has(t.alt)) return true;
   // A date's year is a number too: "2020" is known if a date in 2020 was.
   if (t.key.startsWith('n:') && known.has(`y:${t.key.slice(2)}`)) return true;
   return false;
@@ -189,8 +209,10 @@ function isKnownDigit(t: DigitTok, known: Set<string>): boolean {
 
 const NAME_SRC =
   String.raw`\p{Lu}[\p{L}\p{M}\d'’&-]*(?:[ \u00a0]+(?:&[ \u00a0]+)?\p{Lu}[\p{L}\p{M}\d'’&-]*)*`;
+// "chez" and "@" are unconditional; "pour/for/à/at" also introduce countries, cities, teams,
+// tools, so they count only when a job-title word appears earlier on the same line.
 const CUE_RE = new RegExp(
-  String.raw`(?<![\p{L}\d])(?:chez|à|pour|at|for)[ \u00a0]+(${NAME_SRC})|@(${NAME_SRC})`,
+  String.raw`(?<![\p{L}\d])(chez|à|pour|at|for)[ \u00a0]+(${NAME_SRC})|@(${NAME_SRC})`,
   'gu',
 );
 const SEP_RE = new RegExp(String.raw`(?:^|[ \u00a0])[—–|-][ \u00a0]+(${NAME_SRC})`, 'gu');
@@ -199,9 +221,15 @@ function wordSet(text: string): Set<string> {
   return new Set(norm(text).match(/[\p{L}\d]+/gu) ?? []);
 }
 
-function nameSpans(masked: string, source: string): Span[] {
-  const sourceNorm = norm(mask(source));
-  const known = wordSet(mask(source));
+function hasJobWord(prefix: string): boolean {
+  return (norm(prefix).match(/[\p{L}]+/gu) ?? []).some((w) => JOB_WORDS.has(w));
+}
+
+function nameSpans(masked: string, source: string, extraKnown: string): Span[] {
+  const sourceNorm = norm(mask(`${source}
+${extraKnown}`));
+  const known = wordSet(mask(`${source}
+${extraKnown}`));
   const novel = (w: string): boolean =>
     norm(w)
       .split(/['’-]/)
@@ -225,14 +253,17 @@ function nameSpans(masked: string, source: string): Span[] {
   };
 
   for (const m of masked.matchAll(CUE_RE)) {
-    const name = m[1] ?? m[2];
+    const name = m[2] ?? m[3];
+    if (m[1] && m[1] !== 'chez') {
+      const lineStart = masked.lastIndexOf('\n', m.index!) + 1;
+      if (!hasJobWord(masked.slice(lineStart, m.index!))) continue;
+    }
     consider(name, m.index! + m[0].length - name.length);
   }
   let offset = 0;
   for (const line of masked.split('\n')) {
     for (const m of line.matchAll(SEP_RE)) {
-      const prefix = norm(line.slice(0, m.index!));
-      if (!(prefix.match(/[\p{L}]+/gu) ?? []).some((w) => JOB_WORDS.has(w))) continue;
+      if (!hasJobWord(line.slice(0, m.index!))) continue;
       consider(m[1], offset + m.index! + m[0].length - m[1].length);
     }
     offset += line.length + 1;
@@ -240,18 +271,25 @@ function nameSpans(masked: string, source: string): Span[] {
   return [...out.values()];
 }
 
-function scan(original: string, rewritten: string, answers: Record<string, string>): Span[] {
+function scan(
+  original: string,
+  rewritten: string,
+  answers: Record<string, string>,
+  extraKnown: string,
+): Span[] {
   const source = `${original}\n${Object.values(answers).join('\n')}`;
   const known = knownKeys(source);
   const masked = mask(rewritten);
   const spans: Span[] = digitTokens(masked).filter((t) => !isKnownDigit(t, known));
-  spans.push(...nameSpans(masked, source));
+  spans.push(...nameSpans(masked, source, extraKnown));
   return spans.sort((a, b) => a.start - b.start);
 }
 
 /**
  * Numbers, dates, phones and cue-introduced employer names present in `rewritten`
  * but in neither `original` nor `answers`.
+ *
+ * `extraKnown` (the job offer) only whitelists employer-name checks, never numbers.
  *
  * Known limits:
  * - The numeric check is SET MEMBERSHIP, not contextual: a changed number whose new
@@ -264,10 +302,11 @@ export function findInventions(
   original: string,
   rewritten: string,
   answers: Record<string, string>,
+  extraKnown = '',
 ): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const s of scan(original, rewritten, answers)) {
+  for (const s of scan(original, rewritten, answers, extraKnown)) {
     if (seen.has(s.key)) continue;
     seen.add(s.key);
     out.push(s.token);
@@ -281,9 +320,10 @@ export function redactInventions(
   rewritten: string,
   answers: Record<string, string>,
   placeholder: string,
+  extraKnown = '',
 ): string {
   let out = rewritten;
-  for (const s of scan(original, rewritten, answers).reverse()) {
+  for (const s of scan(original, rewritten, answers, extraKnown).reverse()) {
     out = out.slice(0, s.start) + placeholder + out.slice(s.end);
   }
   return out;
