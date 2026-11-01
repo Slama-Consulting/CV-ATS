@@ -11,7 +11,7 @@ import { getLang, setLang, t } from '../i18n';
 import { runPipeline, type PipelineEvent } from '../pipeline/pipeline';
 import { setSourceLabelResolver, type SearchSceneEvent } from '../scene/searchEvents';
 import { detectEngine, runEngineSearch, type EngineInfo } from '../search/engineClient';
-import { estimateDossierCostRangeEur } from '../dossier/dossier';
+import { buildDossier, estimateDossierCostRangeEur, type Dossier } from '../dossier/dossier';
 import { estimateSearchCostRangeEur, runSearch, type SearchResult } from '../search/orchestrator';
 import { loadProfile, saveProfile, validateProfile } from '../search/profile';
 import { buildReport, estimateReportCostEur } from '../search/report';
@@ -27,14 +27,14 @@ import { addEntry, clearHistory, historyEnabled, loadHistory, offerLabel, remove
 import { renderEditor } from './screens/editor';
 import { renderHistory } from './screens/history';
 import { renderInput, type InputView } from './screens/input';
-import { renderJobsDossiers } from './screens/jobsDossiers';
+import { dossierComplete, renderJobsDossiers, type DossierPart, type DossierPhase, type JobsDossiersView } from './screens/jobsDossiers';
 import { renderJobsOffers, type JobsOffersView } from './screens/jobsOffers';
 import { renderJobsSearch, sourceHref, type JobsSearchView, type SearchSummary } from './screens/jobsSearch';
 import { MAX_TITLES, jobsCatalogue, renderJobsTitles, type JobsTitlesView } from './screens/jobsTitles';
 import { renderResults } from './screens/results';
 import { renderRunning, type RunningView } from './screens/running';
 import { createSearchScene, mountScene } from './screens/scene';
-import type { AppState, JobsState, Msg, RunState, Screen, ScreenView, Tab } from './state';
+import type { AppState, DossierState, JobsState, Msg, RunState, Screen, ScreenView, Tab } from './state';
 
 export interface SceneLike {
   handle(e: PipelineEvent): void;
@@ -66,6 +66,8 @@ export interface AppDeps {
   mountSearchScene?(root: HTMLElement): SearchSceneLike;
   /** The evaluation report of one listing (screen 4, on demand). */
   buildReport?: typeof buildReport;
+  /** The tailored CV and the letter of one listing (screen 6, on demand). */
+  buildDossier?: typeof buildDossier;
   /** Epoch milliseconds: the age of a listing. */
   now?(): number;
 }
@@ -147,6 +149,7 @@ function defaultDeps(): Required<AppDeps> {
     runEngineSearch,
     mountSearchScene: (root) => createSearchScene(root),
     buildReport,
+    buildDossier,
     now: () => Date.now(),
     createClient,
     runPipeline,
@@ -284,6 +287,8 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     if (screen !== 'titles') refineAbort?.abort();
     // Report requests belong to screen 4: leaving it (not re-rendering it) cancels them.
     if (screen !== 'offers') abortReports();
+    // Dossier requests belong to screen 6: leaving it (not re-rendering it) cancels them.
+    if (screen !== 'dossiers') abortDossiers();
     state.screen = screen;
     view = build(screen);
     historyBtn.disabled = screen === 'running';
@@ -360,13 +365,13 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
         setHistoryEnabled(storage, on);
         refresh();
       },
-      back: () =>
+      back: () => {
+        // Screen 6 is left for the History (its requests are cancelled): Back returns to its offers.
+        const to: Screen = cameFrom === 'dossiers' ? 'offers' : cameFrom;
         show(
-          ((cameFrom === 'results' || cameFrom === 'editor') && state.run?.result) ||
-            ((cameFrom === 'titles' || cameFrom === 'offers') && state.jobs)
-            ? cameFrom
-            : 'input',
-        ),
+          ((to === 'results' || to === 'editor') && state.run?.result) || ((to === 'titles' || to === 'offers') && state.jobs) ? to : 'input',
+        );
+      },
     });
   }
 
@@ -638,9 +643,14 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
   }
 
   function download(): void {
-    const n = countPlaceholders(state.editorText);
-    if (n > 0 && !deps.confirm(t('ui.editor.confirmTodo', { n }))) return;
-    deps.exportPdf(renderMarkdown(state.editorText).outerHTML);
+    exportMarkdown(state.editorText, 'ui.editor.confirmTodo');
+  }
+
+  /** The PDF flow: a confirmation while [À COMPLÉTER] items remain, then the safe rendered HTML. */
+  function exportMarkdown(text: string, confirmKey: string): void {
+    const n = countPlaceholders(text);
+    if (n > 0 && !deps.confirm(t(confirmKey, { n }))) return;
+    deps.exportPdf(renderMarkdown(text).outerHTML);
   }
 
   // --- Find missions (tab, screen 2 "titles", screen 3 "searching") ---
@@ -707,6 +717,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     }
     j.formError = undefined;
     j.cvText = cv.doc.text;
+    j.cvDoc = cv.doc;
     if (!j.titlesReady) {
       // Profile titles ∪ titles inferred from the CV, all preselected, at most 10.
       const merged: string[] = [];
@@ -837,6 +848,9 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
 
     abortRun();
     abortReports();
+    abortDossiers();
+    // A new search starts from a clean slate: the dossiers (they hold the CV) are dropped now.
+    j.dossiers = {};
     const token = ++runToken;
     const abort = new AbortController();
     runAbort = abort;
@@ -994,25 +1008,149 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     }
   }
 
-  /** "Prepare the dossiers of the ticked offers": sets them up as pending; Task 12d fills them. */
+  /** "Prepare the dossiers of the ticked offers": the only way to screen 6. Nothing is generated yet. */
   function startDossiers(): void {
     const j = state.jobs;
     if (state.screen !== 'offers' || !j || !getClient()) return;
     const ids = j.selected.filter((id) => j.listings.some((s) => s.listing.id === id));
     if (ids.length === 0) return;
-    // Dossiers already set up for a ticked offer are kept; the others are dropped.
-    j.dossiers = Object.fromEntries(ids.map((id) => [id, j.dossiers[id] ?? { status: 'pending' as const, inputs: { why: '', firstMove: '' } }]));
+    // Dossiers already set up for a ticked offer are kept (inputs, texts, edits); the others are dropped.
+    j.dossiers = Object.fromEntries(ids.map((id) => [id, j.dossiers[id] ?? { status: 'idle' as const, inputs: { why: '', firstMove: '' } }]));
     show('dossiers');
   }
 
-  function buildDossiers(): ScreenView {
+  // --- Screen 6: the dossiers, at most two offers at once, all cancelled when the screen is left ---
+  const MAX_DOSSIERS_AT_ONCE = 2;
+  const dossierRuns = new Map<string, AbortController>();
+  let dossierQueue: string[] = [];
+
+  function dossiersView(): JobsDossiersView | undefined {
+    return state.screen === 'dossiers' ? (view as JobsDossiersView) : undefined;
+  }
+
+  function dossierPhase(id: string): DossierPhase {
+    return dossierRuns.has(id) ? 'running' : dossierQueue.includes(id) ? 'queued' : 'idle';
+  }
+
+  /** The status an entry falls back to once it is no longer queued or running. */
+  function settle(d: DossierState): void {
+    const any = (d.cv !== undefined && !d.cvError) || (d.letter !== undefined && !d.letterError);
+    d.status = any ? 'done' : d.cvError || d.letterError ? 'error' : 'idle';
+  }
+
+  function abortDossiers(): void {
+    const ids = [...dossierRuns.keys(), ...dossierQueue];
+    for (const ac of dossierRuns.values()) ac.abort();
+    dossierRuns.clear();
+    dossierQueue = [];
+    for (const id of ids) {
+      const d = state.jobs?.dossiers[id];
+      if (d) settle(d);
+    }
+  }
+
+  /** Queues one offer; a second click, a missing key or a complete dossier never queues it again. */
+  function enqueueDossier(id: string): boolean {
     const j = state.jobs;
-    const chosen = Object.entries(j?.dossiers ?? {}).map(([id, d]) => ({
-      id,
-      title: j?.listings.find((s) => s.listing.id === id)?.listing.title ?? id,
-      status: d.status,
-    }));
-    return renderJobsDossiers(chosen, { back: () => show('offers') });
+    const d = j?.dossiers[id];
+    if (state.screen !== 'dossiers' || !j || !d || !getClient() || !j.selected.includes(id)) return false;
+    if (!j.listings.some((s) => s.listing.id === id) || dossierPhase(id) !== 'idle' || dossierComplete(d)) return false;
+    dossierQueue.push(id);
+    d.status = 'pending';
+    return true;
+  }
+
+  function pumpDossiers(): void {
+    while (dossierRuns.size < MAX_DOSSIERS_AT_ONCE && dossierQueue.length > 0) {
+      void runDossier(dossierQueue.shift()!);
+    }
+  }
+
+  function prepareDossier(id: string): void {
+    if (!enqueueDossier(id)) return;
+    dossiersView()?.refresh(id);
+    pumpDossiers();
+  }
+
+  function prepareAllDossiers(): void {
+    const j = state.jobs;
+    if (!j) return;
+    const queued = j.listings.map((s) => s.listing.id).filter((id) => enqueueDossier(id));
+    for (const id of queued) dossiersView()?.refresh(id);
+    pumpDossiers();
+  }
+
+  const blank = (v: string | undefined): string | undefined => {
+    const x = v?.trim();
+    return x ? x : undefined;
+  };
+
+  async function runDossier(id: string): Promise<void> {
+    const j = state.jobs;
+    const d = j?.dossiers[id];
+    const client = getClient();
+    const listing = j?.listings.find((s) => s.listing.id === id)?.listing;
+    if (!j || !d || !client || !listing) {
+      if (d) settle(d);
+      dossiersView()?.refresh(id);
+      return;
+    }
+    const ac = new AbortController();
+    dossierRuns.set(id, ac);
+    dossiersView()?.refresh(id);
+    const cv = j.cvDoc ?? { text: j.cvText, pages: 0, hasText: j.cvText.trim() !== '' };
+    // The existing output-language selector; untouched, the offer's own language.
+    const outLang = state.outLangTouched ? state.outLang : listing.lang;
+    const inputs = { why: blank(d.inputs.why), firstMove: blank(d.inputs.firstMove) };
+    let result: Dossier | undefined;
+    let failure: AiErrorKind | undefined;
+    try {
+      result = await deps.buildDossier(client, cv, listing, inputs, outLang, ac.signal);
+    } catch (e) {
+      failure = e instanceof AiError ? e.kind : 'bad_response';
+    }
+    // Left screen, new search, or another run of this offer: a late answer writes nothing.
+    if (ac.signal.aborted || dossierRuns.get(id) !== ac || state.jobs !== j || j.dossiers[id] !== d) return;
+    dossierRuns.delete(id);
+    // A part already written (and possibly edited) is kept; only a missing part takes the new answer.
+    for (const part of ['cv', 'letter'] as const) {
+      const errKey = part === 'cv' ? 'cvError' : 'letterError';
+      if (d[part] !== undefined && !d[errKey]) continue;
+      const err = failure ?? result?.[errKey];
+      if (err) {
+        d[part] = undefined;
+        d[errKey] = err;
+      } else {
+        d[part] = result?.[part] ?? '';
+        d[errKey] = undefined;
+      }
+    }
+    settle(d);
+    dossiersView()?.refresh(id);
+    pumpDossiers();
+  }
+
+  function buildDossiers(): JobsDossiersView {
+    return renderJobsDossiers(state, {
+      hasKey: () => getClient() !== undefined,
+      cost: (n) => {
+        const client = getClient();
+        if (!client) return '';
+        const r = estimateDossierCostRangeEur(client, n, state.jobs?.cvDoc?.text.length ?? state.jobs?.cvText.length);
+        return t('ui.jobs.offers.dossierCost', { typical: formatEur(r.typical, getLang()), max: formatEur(r.max, getLang()), n });
+      },
+      phase: dossierPhase,
+      prepare: prepareDossier,
+      prepareAll: prepareAllDossiers,
+      download: (id: string, part: DossierPart) => {
+        const d = state.jobs?.dossiers[id];
+        const text = part === 'cv' ? d?.cv : d?.letter;
+        if (text === undefined) return;
+        exportMarkdown(text, part === 'cv' ? 'ui.editor.confirmTodo' : 'ui.jobs.dossiers.confirmTodoLetter');
+      },
+      backToOffers: () => show('offers'),
+      backToCriteria: () => show('titles'),
+    });
   }
 
   /** Cancel (during the run) and Start over (after it): back to screen 2, choices kept. */
@@ -1064,6 +1202,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
       destroyed = true;
       refineAbort?.abort();
       abortReports();
+      abortDossiers();
       abortRun();
       runToken++;
       view?.destroy?.();

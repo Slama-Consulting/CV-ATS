@@ -755,7 +755,7 @@ describe('in the app: arriving, keys, dossiers', () => {
     expect($(h.root, '#jobs-offers-hint').textContent).toBe('Clé requise pour préparer les dossiers');
   });
 
-  it('"Préparer" sets up exactly the ticked offers as pending and shows the dossiers screen', async () => {
+  it('"Préparer" sets up exactly the ticked offers (nothing generated yet) and shows the dossiers screen', async () => {
     const h = mountApp();
     await toOffers(h, 'sk-test');
     check(box(h.root, 'Android Senior'), true);
@@ -763,11 +763,13 @@ describe('in the app: arriving, keys, dossiers', () => {
     $<HTMLButtonElement>(h.root, '#jobs-offers-prepare').click();
     expect(h.root.querySelector('#jobs-offers-heading')).toBeNull();
     expect(document.activeElement).toBe($(h.root, '#jobs-dossiers-heading'));
-    const items = $$(h.root, '#jobs-dossiers-list li');
-    expect(items.map((li) => [li.dataset.listingId, li.dataset.status, li.textContent])).toEqual([
-      ['a:1', 'pending', 'Android Senior'],
-      ["c'3", 'pending', 'Dev Java'],
+    const items = $$(h.root, 'section.dossier');
+    // In the order of the listings (the fixture is deliberately not sorted).
+    expect(items.map((s) => [s.dataset.listingId, s.querySelector('h2')!.textContent])).toEqual([
+      ["c'3", 'Dev Java'],
+      ['a:1', 'Android Senior'],
     ]);
+    expect(items.every((s) => s.querySelector<HTMLButtonElement>('.dossier__prepare')!.disabled === false)).toBe(true);
     $<HTMLButtonElement>(h.root, '#jobs-dossiers-back').click();
     expect(rowTitles(h.root)).toHaveLength(5);
     expect(box(h.root, 'Android Senior').checked).toBe(true);
@@ -783,7 +785,7 @@ describe('in the app: arriving, keys, dossiers', () => {
     check(box(h.root, 'Android Senior'), false);
     check(box(h.root, 'Zèbre'), true);
     $<HTMLButtonElement>(h.root, '#jobs-offers-prepare').click();
-    expect($$(h.root, '#jobs-dossiers-list li').map((li) => li.dataset.listingId)).toEqual(['e:5']);
+    expect($$(h.root, 'section.dossier').map((s) => s.dataset.listingId)).toEqual(['e:5']);
   });
 
   it('switching language keeps the choice, the sort and the open reports', async () => {
@@ -1040,7 +1042,7 @@ describe('in the app: the hostile title and the ids', () => {
     expect($(h.root, '#jobs-offers-selected').textContent).toBe('1 offre(s) cochée(s)');
     openReport(h.root, bad);
     $<HTMLButtonElement>(h.root, '#jobs-offers-prepare').click();
-    expect($$(h.root, '#jobs-dossiers-list li').map((li) => [li.dataset.listingId, li.textContent])).toEqual([['x:"\'] ,[id=y', bad]]);
+    expect($$(h.root, 'section.dossier').map((s) => [s.dataset.listingId, s.querySelector('h2')!.textContent])).toEqual([['x:"\'] ,[id=y', bad]]);
     expect(document.querySelectorAll('img')).toHaveLength(0);
   });
 });

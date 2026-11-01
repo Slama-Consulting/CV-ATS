@@ -8,13 +8,20 @@ import type { AiErrorKind, ExtractedDoc, Finding, Lang, Offer } from '../types';
 export type Screen = 'input' | 'running' | 'results' | 'editor' | 'history' | 'titles' | 'searching' | 'offers' | 'dossiers';
 export type Tab = 'analyze' | 'model' | 'jobs';
 
+/**
+ * One dossier of screen 6, in memory only (it holds the CV: never saved). `idle` = not started
+ * (or cancelled), `pending` = queued or running, `done` = buildDossier answered (a part may
+ * still carry its error), `error` = nothing could be written.
+ */
 export interface DossierState {
-  status: 'pending' | 'done' | 'error';
+  status: 'idle' | 'pending' | 'done' | 'error';
   cv?: string;
   letter?: string;
   inputs: LetterInputs;
   cvError?: AiErrorKind;
   letterError?: AiErrorKind;
+  /** The document tab shown (screen state, kept across a language switch). */
+  tab?: 'cv' | 'letter';
 }
 
 export type OffersSort = 'score' | 'rate' | 'date';
@@ -43,6 +50,8 @@ export interface JobsState {
   // --- screen state (not saved) ---
   /** The CV text resolved by "Continue". */
   cvText: string;
+  /** The CV document resolved by "Continue" (file or pasted text): the one the dossiers are built from. */
+  cvDoc?: ExtractedDoc;
   engineCheck: 'idle' | 'checking' | 'done';
   /** The title list was built from the CV (once, on the first Continue). */
   titlesReady: boolean;
