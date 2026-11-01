@@ -55,9 +55,9 @@ describe('DEFAULT_SOURCES', () => {
     }
   });
 
-  it('LinkedIn is link-only, never an engine', () => {
-    const li = DEFAULT_SOURCES.find((s) => s.label === 'LinkedIn');
-    expect(li?.kind).toBe('link');
+  it('no site is an engine (engine/SOURCES.md), LinkedIn included', () => {
+    expect(DEFAULT_SOURCES.every((s) => s.kind === 'link')).toBe(true);
+    expect(DEFAULT_SOURCES.find((s) => s.label === 'LinkedIn')?.kind).toBe('link');
   });
 
   it('is immutable at the top level', () => {
@@ -76,6 +76,31 @@ describe('buildSearchUrl', () => {
   it('encodes reserved characters and keeps $ patterns literal', () => {
     const s = ok('Mon site', 'https://x.com/?q={mots}');
     expect(buildSearchUrl(s, ['C&D', 'a=b#c', "$&"])).toBe('https://x.com/?q=C%26D%20a%3Db%23c%20%24%26');
+  });
+
+  it('encodes hostile keywords exactly', () => {
+    const s = ok('Mon site', 'https://x.com/?q={mots}');
+    expect(buildSearchUrl(s, ['?'])).toBe('https://x.com/?q=%3F');
+    expect(buildSearchUrl(s, ['é'])).toBe('https://x.com/?q=%C3%A9');
+    expect(buildSearchUrl(s, ['"', "'"])).toBe("https://x.com/?q=%22%20'");
+    expect(buildSearchUrl(s, ['a&b=c#x'])).toBe('https://x.com/?q=a%26b%3Dc%23x');
+  });
+
+  it('keeps hostile input inside the q parameter', () => {
+    const s = ok('Mon site', 'https://x.com/?q={mots}');
+    for (const raw of ['a&b=c#x', '?x=1', 'a/../b', '"><script>', "o'neil"]) {
+      const u = new URL(buildSearchUrl(s, [raw])!);
+      expect(u.searchParams.get('q')).toBe(raw);
+      expect([...u.searchParams.keys()]).toEqual(['q']);
+      expect(u.hash).toBe('');
+      expect(u.host).toBe('x.com');
+    }
+  });
+
+  it('does not throw on a lone surrogate', () => {
+    const s = ok('Mon site', 'https://x.com/?q={mots}');
+    expect(() => buildSearchUrl(s, ['\uD800'])).not.toThrow();
+    expect(buildSearchUrl(s, ['a\uD800b', '\uDC00'])).toBe('https://x.com/?q=a%EF%BF%BDb%20%EF%BF%BD');
   });
 
   it('returns undefined when the source has no template', () => {
@@ -125,6 +150,18 @@ describe('validateCustomSource', () => {
       'https://intranet/?q={mots}',
       'https://user:pw@x.com/?q={mots}',
       'https://{mots}.evil.com/',
+      'https://8.8.8.8/?q={mots}',
+      'https://[2001:db8::1]/?q={mots}',
+      'https://[::ffff:127.0.0.1]/?q={mots}',
+      'data:text/html,{mots}',
+      'https://LOCALHOST/?q={mots}',
+      'https://localhost./?q={mots}',
+      'https://127.0.0.1./?q={mots}',
+      'https://0x7f.1/?q={mots}',
+      'https://2130706433/?q={mots}',
+      'https://foo.local/?q={mots}',
+      'https://100.64.0.1/?q={mots}',
+      'https://user@x.com/?q={mots}',
     ]) {
       expect(validateCustomSource('Mon site', u), u).toEqual({ ok: false, reason: 'host' });
     }

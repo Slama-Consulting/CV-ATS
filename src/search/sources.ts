@@ -33,6 +33,7 @@ function frozen(list: LinkSource[]): readonly LinkSource[] {
 // (engine/SOURCES.md, 2026-11-01).
 export const DEFAULT_SOURCES: readonly LinkSource[] = frozen([
   { id: 'free-work', label: 'Free-Work', kind: 'link', freelance: true, urlTemplate: 'https://www.free-work.com/fr/tech-it/jobs?query={mots}&contracts=contractor' },
+  // APEC: motsCles redirects to q; see engine/SOURCES.md
   { id: 'apec', label: 'APEC', kind: 'link', freelance: false, urlTemplate: 'https://www.apec.fr/candidat/recherche-emploi.html/emploi?q={mots}' },
   { id: 'comet', label: 'Comet', kind: 'link', freelance: true, homeUrl: 'https://www.comet.co/' },
   { id: 'creme-de-la-creme', label: 'Crème de la Crème', kind: 'link', freelance: true, homeUrl: 'https://www.cremedelacreme.io/' },
@@ -50,7 +51,18 @@ export const DEFAULT_SOURCES: readonly LinkSource[] = frozen([
 /** The search address with the keywords encoded, or undefined without a template. */
 export function buildSearchUrl(s: LinkSource, keywords: string[]): string | undefined {
   if (!s.urlTemplate) return undefined;
-  const q = encodeURIComponent(keywords.map((k) => k.trim()).filter(Boolean).join(' '));
+  // A lone surrogate makes encodeURIComponent throw: replace it with U+FFFD first.
+  const joined = keywords
+    .map((k) => k.trim())
+    .filter(Boolean)
+    .join(' ')
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '�');
+  let q: string;
+  try {
+    q = encodeURIComponent(joined);
+  } catch {
+    return undefined;
+  }
   // split/join, not replace(): `$&` and friends in the keywords stay literal.
   return s.urlTemplate.split(PLACEHOLDER).join(q);
 }
@@ -61,16 +73,9 @@ function isPrivateHost(host: string): boolean {
   const h = host.toLowerCase().replace(/\.$/, '');
   if (!h.includes('.')) return true; // localhost, intranet names, IPv6 literals ([::1] has no dot)
   if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal') || h.endsWith('.lan') || h.endsWith('.home.arpa')) return true;
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
-  if (m) {
-    const a = Number(m[1]);
-    const b = Number(m[2]);
-    if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-  }
+  // Any bare IP is refused, public or not: IPv6 literals and IPv4 (the URL parser
+  // has already normalised 0x7f.1 or 2130706433 to dotted form).
+  if (h.startsWith('[') || /^\d{1,3}(\.\d{1,3}){3}$/.test(h)) return true;
   return false;
 }
 
