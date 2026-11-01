@@ -335,3 +335,13 @@ describe('exact-case rule on the CV side', () => {
     expect(compareKeywords(sas, 'Analyses sous SAS.').matchedLabels).toContain('SAS');
   });
 });
+
+describe('smoke-test regression: French "vous" verb forms are not keywords', () => {
+  it('maîtrisez / travaillez never become missing keywords', () => {
+    const offer = { text: 'Vous maîtrisez Docker et Kubernetes, vous travaillez avec Git et PostgreSQL dans une équipe produit.', lang: 'fr' as const };
+    const labels = compareKeywords(offer, 'Camille, React').missingLabels.map((l) => l.toLowerCase());
+    expect(labels).not.toContain('maîtrisez');
+    expect(labels).not.toContain('travaillez');
+    expect(labels).toContain('kubernetes');
+  });
+});

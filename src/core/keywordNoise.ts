@@ -17,7 +17,7 @@ export const NOISE_FR: readonly string[] = (
   'aventure passion passionné passionnée passionnant passionnante bienveillant bienveillante ' +
   'croissance leader référence acteur acteurs secteur domaine marché ' +
   // generic verbs and verb-like forms
-  'charge chargé chargée travaillerez travaillerons travailler travaille travail travaux serez aurez ' +
+  'maîtrisez maîtrisons travaillez travaillons charge chargé chargée travaillerez travaillerons travailler travaille travail travaux serez aurez ' +
   'sera seront aura auront intéresse intéressé intéressée envoyez envoyer contactez rejoindrez ' +
   'participer participez participerez contribuer contribuerez assurer assurerez prendre prendrez ' +
   'accompagner accompagnerez permettre permet souhaitez souhaitons souhaité souhaitée ' +
