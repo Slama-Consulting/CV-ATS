@@ -31,6 +31,10 @@ export const en: Record<string, string> = {
   'persona.colleague': 'Teammate',
   'persona.rival': 'Rival applicant',
 
+  // --- Pipeline (real progress lines) ---
+  'pipeline.missingKeyword': 'missing keyword: {label}',
+  'pipeline.atsQuoted': '{message} ("{line}")',
+
   // --- Rédacteur ---
   'writer.placeholder': 'TO COMPLETE: value to confirm',
 };
