@@ -59,7 +59,11 @@ function uiBg(from: number): string {
 }
 const host = { light: uiBg(0), dark: uiBg(uiCss.indexOf('@media (prefers-color-scheme: dark)')) };
 
-const ROOM_TINTS = ['reception', 'ats', 'recruiter', 'managerCeo', 'colleagueRival', 'reportScore', 'writer', 'archive'];
+const ROOM_TINTS = [
+  'reception', 'ats', 'recruiter', 'managerCeo', 'colleagueRival', 'reportScore', 'writer', 'archive',
+  // search mode desks (src/scene/searchEvents.ts)
+  'search', 'links', 'scoring', 'lounge',
+];
 
 // [text token, surface token, where it is used]
 const PAIRS: [string, string, string][] = [

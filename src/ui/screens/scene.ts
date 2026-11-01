@@ -4,36 +4,48 @@ import { gsap } from 'gsap';
 import '../../scene/scene.css';
 import { t } from '../../i18n';
 import type { PipelineEvent } from '../../pipeline/pipeline';
-import type { RoomId } from '../../types';
 import { createCamera } from '../../scene/camera';
 import {
   BADGE_AT,
   CANDIDATE,
+  PASTE_POINT,
   SPOTS,
   WAIT_POINT,
   buildFloorPlan,
   roomRect,
   setPill,
   type FloorPlan,
+  type SceneMode,
 } from '../../scene/floorplan';
 import {
   MAX_LINES,
-  ROOM_ORDER,
   announcement,
   errorLabel,
   initialState,
   reduce,
   roomName,
   type RoomState,
+  type SceneRoomId,
   type SceneState,
 } from '../../scene/rooms';
+import {
+  reduceSearch,
+  searchAnnouncement,
+  sourceErrorLabel,
+  type SearchSceneEvent,
+} from '../../scene/searchEvents';
 import { createSecretary } from '../../scene/secretary';
 
-export interface Scene {
-  handle(e: PipelineEvent): void;
+interface SceneOf<E> {
+  handle(e: E): void;
   destroy(): void;
   readonly state: SceneState;
 }
+
+/** The CV analysis floor (PipelineEvent). */
+export type Scene = SceneOf<PipelineEvent>;
+/** The job search floor (search, links and scoring desks). */
+export type SearchScene = SceneOf<SearchSceneEvent>;
 
 export interface SceneOptions {
   /** Injectable for tests; defaults to window.matchMedia. */
@@ -46,7 +58,7 @@ const NARROW_Q = '(max-width: 899.98px)';
 const CAPTION_LINES = MAX_LINES;
 /** Lines drawn inside the room (state keeps MAX_LINES; the caption shows its own). */
 export const TICKER_LINES = 3;
-const mounted = new WeakMap<HTMLElement, Scene>();
+const mounted = new WeakMap<HTMLElement, { destroy(): void }>();
 let uidCounter = 0;
 
 function fallbackMatchMedia(query: string): MediaQueryList {
@@ -82,14 +94,54 @@ function renderTicker(box: HTMLElement, next: RoomState): void {
   );
 }
 
-function renderStatus(view: FloorPlan['rooms'][RoomId], room: RoomId, s: RoomState): void {
+type RoomView = NonNullable<FloorPlan['rooms'][SceneRoomId]>;
+
+function renderStatus(view: RoomView, room: SceneRoomId, s: RoomState, mode: SceneMode): void {
   const cx = roomRect(room).x + roomRect(room).w / 2;
   if (s.status === 'needs_key') setPill(view.statusBg, view.statusText, t('scene.needsKey'), cx, 8);
-  else if (s.status === 'error') setPill(view.statusBg, view.statusText, errorLabel(s.errorKind), cx, 8);
-  else view.statusText.textContent = '';
+  else if (s.status === 'error') {
+    const label = mode === 'search' ? sourceErrorLabel(s.errorReason) : errorLabel(s.errorKind);
+    setPill(view.statusBg, view.statusText, label, cx, 8);
+  } else view.statusText.textContent = '';
 }
 
+interface ModeSpec<E> {
+  mode: SceneMode;
+  reduce(prev: SceneState, e: E): SceneState;
+  announce(e: E): string | null;
+  label: string;
+  bubble: string;
+  ready(s: SceneState): string;
+}
+
+const ANALYSIS: ModeSpec<PipelineEvent> = {
+  mode: 'analysis',
+  reduce,
+  announce: announcement,
+  label: 'scene.label',
+  bubble: 'scene.question',
+  ready: (s) => (s.hasCv ? 'scene.cvReady' : 'scene.reportReady'),
+};
+
+const SEARCH: ModeSpec<SearchSceneEvent> = {
+  mode: 'search',
+  reduce: reduceSearch,
+  announce: searchAnnouncement,
+  label: 'scene.search.label',
+  bubble: 'scene.search.paste',
+  ready: () => 'scene.search.ready',
+};
+
 export function createScene(root: HTMLElement, opts: SceneOptions = {}): Scene {
+  return createSceneOf(root, opts, ANALYSIS);
+}
+
+/** The job search floor: same building, secretary and camera; three search desks. */
+export function createSearchScene(root: HTMLElement, opts: SceneOptions = {}): SearchScene {
+  return createSceneOf(root, opts, SEARCH);
+}
+
+function createSceneOf<E>(root: HTMLElement, opts: SceneOptions, spec: ModeSpec<E>): SceneOf<E> {
   // One scene per root: a second mount replaces the first cleanly.
   mounted.get(root)?.destroy();
   const doc = root.ownerDocument;
@@ -102,13 +154,14 @@ export function createScene(root: HTMLElement, opts: SceneOptions = {}): Scene {
   const section = doc.createElement('section');
   section.className = 'scene';
   section.setAttribute('role', 'region');
-  section.setAttribute('aria-label', t('scene.label'));
+  section.setAttribute('aria-label', t(spec.label));
   section.classList.toggle('is-reduced', reduced);
   section.classList.toggle('is-narrow', narrowMql.matches);
 
   const stage = doc.createElement('div');
   stage.className = 'scene__stage';
-  const plan = buildFloorPlan(doc, `sc${++uidCounter}`, t);
+  const plan = buildFloorPlan(doc, `sc${++uidCounter}`, t, spec.mode);
+  const liveRooms = Object.keys(plan.rooms) as SceneRoomId[];
   stage.appendChild(plan.svg);
 
   const caption = doc.createElement('div');
@@ -133,7 +186,7 @@ export function createScene(root: HTMLElement, opts: SceneOptions = {}): Scene {
     start: SPOTS.reception,
     reduced: isReduced,
     onMove: (p) => camera.track(p),
-    bubbleText: t('scene.question'),
+    bubbleText: t(spec.bubble),
   });
   camera.refresh();
 
@@ -159,6 +212,7 @@ export function createScene(root: HTMLElement, opts: SceneOptions = {}): Scene {
   function renderCaption(s: SceneState): void {
     if (!s.active) return;
     captionRoom.textContent = roomName(s.active);
+    // While the paste is awaited the room lines stay visible (the bubble asks for the paste).
     const lines = s.waitingAnswers ? [t('scene.question')] : s.rooms[s.active].lines.slice(-CAPTION_LINES);
     captionLines.replaceChildren(
       ...lines.map((line) => {
@@ -170,7 +224,7 @@ export function createScene(root: HTMLElement, opts: SceneOptions = {}): Scene {
   }
 
   function celebrate(): void {
-    const label = t(state.hasCv ? 'scene.cvReady' : 'scene.reportReady');
+    const label = t(spec.ready(state));
     setPill(plan.badgeBg, plan.badgeText, label, 0, 8.5, 9);
     // Keep the star on the left edge of the pill.
     const w = Number(plan.badgeBg.getAttribute('width'));
@@ -207,15 +261,15 @@ export function createScene(root: HTMLElement, opts: SceneOptions = {}): Scene {
   }
 
   function render(prev: SceneState, next: SceneState): void {
-    for (const room of ROOM_ORDER) {
+    for (const room of liveRooms) {
       const a = prev.rooms[room];
       const b = next.rooms[room];
       if (a === b) continue;
-      const view = plan.rooms[room];
-      if (a.status !== b.status) {
+      const view = plan.rooms[room]!;
+      if (a.status !== b.status || a.errorReason !== b.errorReason) {
         view.g.classList.remove(`is-${a.status}`);
         view.g.classList.add(`is-${b.status}`);
-        renderStatus(view, room, b);
+        renderStatus(view, room, b, spec.mode);
       }
       if (a.lines !== b.lines) renderTicker(view.ticker, b);
     }
@@ -227,11 +281,14 @@ export function createScene(root: HTMLElement, opts: SceneOptions = {}): Scene {
       renderCaption(next);
     }
     if (prev.folder !== next.folder) secretary.setFolder(next.folder);
-    secretary.showBubble(next.waitingAnswers);
+    secretary.showBubble(next.waitingAnswers || next.waitingPaste);
 
-    const moved = prev.secretaryAt !== next.secretaryAt || prev.waitingAnswers !== next.waitingAnswers;
+    const moved =
+      prev.secretaryAt !== next.secretaryAt ||
+      prev.waitingAnswers !== next.waitingAnswers ||
+      prev.waitingPaste !== next.waitingPaste;
     if (next.done && !prev.done) {
-      captionRoom.textContent = t(next.hasCv ? 'scene.cvReady' : 'scene.reportReady');
+      captionRoom.textContent = t(spec.ready(next));
       captionLines.replaceChildren();
       camera.focus(SPOTS.reception);
       secretary.moveTo(SPOTS.reception, () => {
@@ -241,22 +298,22 @@ export function createScene(root: HTMLElement, opts: SceneOptions = {}): Scene {
         });
       });
     } else if (moved) {
-      const target = next.waitingAnswers ? WAIT_POINT : SPOTS[next.secretaryAt];
+      const target = next.waitingAnswers ? WAIT_POINT : next.waitingPaste ? PASTE_POINT : SPOTS[next.secretaryAt];
       camera.focus(target);
       secretary.moveTo(target);
     }
   }
 
-  const scene: Scene = {
+  const scene: SceneOf<E> = {
     get state() {
       return state;
     },
     handle(e) {
       if (destroyed) return;
       const prev = state;
-      state = reduce(prev, e);
+      state = spec.reduce(prev, e);
       render(prev, state);
-      const msg = announcement(e);
+      const msg = spec.announce(e);
       if (msg) live.textContent = msg;
     },
     destroy() {

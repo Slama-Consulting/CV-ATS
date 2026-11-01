@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Search scene demo (dev)</title>
+    <style>
+      body { margin: 0; padding: 16px; background: Canvas; color: CanvasText; font-family: system-ui, sans-serif; }
+      :root { color-scheme: light dark; }
+      nav { max-width: 980px; margin: 0 auto 12px; display: flex; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+    </style>
+  </head>
+  <body>
+    <nav>
+      <button id="replay" type="button">replay</button>
+      <a href="?">play</a>
+      <a href="?until=4">after 3 listings</a>
+      <a href="?until=7">source error</a>
+      <a href="?until=8">waiting for paste</a>
+      <a href="?until=12">done</a>
+      <a href="?instant=1">reduced motion</a>
+      <a href="?lang=en">en</a>
+      <a href="./scene-demo.html">analysis demo</a>
+    </nav>
+    <div id="app"></div>
+    <script type="module">
+      import { startSearchDemoPage } from '/src/scene/demo.ts';
+      startSearchDemoPage();
+    </script>
+  </body>
+</html>

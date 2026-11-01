@@ -75,6 +75,11 @@
   --rt-reportScore: #e7ddef;
   --rt-writer: #f3dce5;
   --rt-archive: #e9e3d8;
+  /* Search desks: tints reused from the analysis palette (never shown side by side). */
+  --rt-search: #e1eaf2;
+  --rt-links: #f6e8c4;
+  --rt-scoring: #deebd4;
+  --rt-lounge: #f3dbd0;
 
   color: var(--sc-ink);
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
@@ -130,6 +135,10 @@
     --rt-reportScore: #2d2735;
     --rt-writer: #35272d;
     --rt-archive: #2a2621;
+    --rt-search: #232d36;
+    --rt-links: #352e1f;
+    --rt-scoring: #253127;
+    --rt-lounge: #362824;
   }
 }
 
@@ -230,6 +239,10 @@
 .sc-room-reportScore .sc-rt { fill: var(--rt-reportScore); }
 .sc-room-writer .sc-rt { fill: var(--rt-writer); }
 .sc-room-archive .sc-rt { fill: var(--rt-archive); }
+.sc-room-search .sc-rt { fill: var(--rt-search); }
+.sc-room-links .sc-rt { fill: var(--rt-links); }
+.sc-room-scoring .sc-rt { fill: var(--rt-scoring); }
+.sc-room-lounge .sc-rt { fill: var(--rt-lounge); }
 
 .sc-name {
   fill: var(--sc-ink);

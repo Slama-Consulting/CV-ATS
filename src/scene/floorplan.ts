@@ -1,8 +1,7 @@
 // The floor plan: geometry (pure constants) and the SVG builder.
 // One-floor recruitment office seen from above, "dollhouse without a roof".
 // Static decor is trusted markup; every visible label is set with textContent.
-import type { RoomId } from '../types';
-import type { SpotId } from './rooms';
+import type { SceneRoomId, SpotId } from './rooms';
 import {
   chartBoard,
   collar,
@@ -17,6 +16,7 @@ import {
   plant,
   robot,
   rug,
+  searchGlass,
   shelf,
   sofa,
   stopwatch,
@@ -47,8 +47,17 @@ export const CORRIDOR = { y0: 196, y1: 252 };
 export const CORRIDOR_Y = 224;
 const DOOR_HALF = 18;
 
-type Slot = SpotId | 'archive';
+/** Which set of rooms the plan shows: the CV analysis (default) or the job search. */
+export type SceneMode = 'analysis' | 'search';
+
+type Slot = SpotId | 'archive' | 'lounge';
+// The search desks reuse the top-row cells of the analysis panel: same walls, doors,
+// corridor and camera bounds, so the analysis plan is drawn exactly as before.
 const LAYOUT: Record<Slot, { col: number; row: 'top' | 'bottom' }> = {
+  search: { col: 0, row: 'top' },
+  links: { col: 1, row: 'top' },
+  scoring: { col: 2, row: 'top' },
+  lounge: { col: 3, row: 'top' },
   ats: { col: 0, row: 'top' },
   recruiter: { col: 1, row: 'top' },
   managerCeo: { col: 2, row: 'top' },
@@ -76,10 +85,21 @@ export const SPOTS: Record<SpotId, Point> = {
   colleagueRival: { x: cxOf('colleagueRival'), y: 172 },
   reportScore: { x: cxOf('reportScore'), y: 274 },
   writer: { x: cxOf('writer'), y: 274 },
+  search: { x: cxOf('search'), y: 172 },
+  links: { x: cxOf('links'), y: 172 },
+  scoring: { x: cxOf('scoring'), y: 172 },
+};
+
+/** Rooms drawn in each mode (decor rooms included), in drawing order. */
+export const MODE_SLOTS: Record<SceneMode, readonly Slot[]> = {
+  analysis: ['reception', 'ats', 'recruiter', 'managerCeo', 'colleagueRival', 'reportScore', 'writer', 'archive'],
+  search: ['reception', 'search', 'links', 'scoring', 'lounge', 'reportScore', 'writer', 'archive'],
 };
 
 /** At the writer's door, corridor side, while the user answers questions. */
 export const WAIT_POINT: Point = { x: cxOf('writer'), y: 236 };
+/** Search mode: at the links desk's door, corridor side, while the user pastes (bubble clear of the ticker). */
+export const PASTE_POINT: Point = { x: cxOf('links'), y: 236 };
 /** The candidate's lap (handover target) and the "CV ready" badge anchor. */
 export const CANDIDATE: Point = { x: 44, y: 352 };
 export const BADGE_AT: Point = { x: 64, y: 312 };
@@ -150,6 +170,44 @@ function roomArt(slot: Slot): string {
         monitor(r.x + 121, 337) +
         plant(r.x + 136, 270, 1.1) +
         plant(r.x + 136, 372, 0.9)
+      );
+    case 'search':
+      // The local engine reading the sites: a robot at a screen, a magnifier.
+      return (
+        plant(r.x + 136, 178, 0.85) +
+        robot(cx - 14, 73) +
+        desk(cx - 44, 83, 88) +
+        monitor(cx - 14, 92) +
+        searchGlass(cx + 24, 91) +
+        papers(cx + 6, 92, 6)
+      );
+    case 'links':
+      // You open the link, copy, paste: a laptop and a stack waiting for the paste.
+      return (
+        plant(r.x + 16, 178, 0.85) +
+        person(cx, 73, { shirt: 'sc-c-sky', hair: 'sc-h-blond', skin: 'sc-s-1', style: 'long' }) +
+        desk(cx - 36, 83, 72) +
+        laptop(cx, 93) +
+        papers(cx - 24, 91, -10) +
+        mug(cx + 24, 91, 'sc-c-sky')
+      );
+    case 'scoring':
+      return (
+        plant(r.x + 136, 178, 0.85) +
+        person(cx - 12, 73, { shirt: 'sc-c-sage', hair: 'sc-h-grey', skin: 'sc-s-3', extra: glasses }) +
+        desk(cx - 44, 83, 88) +
+        papers(cx - 28, 91, 8) +
+        stopwatch(cx + 4, 90) +
+        chartBoard(cx + 30, 90)
+      );
+    case 'lounge':
+      return (
+        rug(r.x + 30, 62, 92, 56) +
+        sofa(cx - 22, 92) +
+        sofa(cx + 22, 92) +
+        mug(cx, 88, 'sc-c-mustard') +
+        plant(r.x + 16, 178, 0.9) +
+        plant(r.x + 136, 178, 0.85)
       );
     case 'archive':
       return (
@@ -235,7 +293,8 @@ export interface RoomView {
 
 export interface FloorPlan {
   svg: SVGSVGElement;
-  rooms: Record<RoomId, RoomView>;
+  /** Live rooms (ticker + status) present in this plan's mode. */
+  rooms: Partial<Record<SceneRoomId, RoomView>>;
   /** Layer above the rooms, for the secretary. */
   actors: SVGGElement;
   badge: SVGGElement;
@@ -279,7 +338,12 @@ export function setPill(bg: SVGRectElement, text: SVGTextElement, value: string,
   bg.setAttribute('width', String(w));
 }
 
-export function buildFloorPlan(doc: Document, uid: string, tr: (key: string) => string): FloorPlan {
+export function buildFloorPlan(
+  doc: Document,
+  uid: string,
+  tr: (key: string) => string,
+  mode: SceneMode = 'analysis',
+): FloorPlan {
   const svg = el(doc, 'svg', {
     viewBox: `0 0 ${VIEW_W} ${VIEW_H}`,
     preserveAspectRatio: 'xMidYMid meet',
@@ -299,9 +363,9 @@ export function buildFloorPlan(doc: Document, uid: string, tr: (key: string) => 
     ),
   );
 
-  const rooms = {} as Record<RoomId, RoomView>;
-  const slots: Slot[] = ['reception', 'ats', 'recruiter', 'managerCeo', 'colleagueRival', 'reportScore', 'writer', 'archive'];
-  for (const slot of slots) {
+  const rooms: Partial<Record<SceneRoomId, RoomView>> = {};
+  const decor = (slot: Slot) => slot === 'reception' || slot === 'archive' || slot === 'lounge';
+  for (const slot of MODE_SLOTS[mode]) {
     const r = roomRect(slot);
     const cx = r.x + r.w / 2;
     const top = LAYOUT[slot].row === 'top';
@@ -320,8 +384,8 @@ export function buildFloorPlan(doc: Document, uid: string, tr: (key: string) => 
     g.appendChild(label(doc, cx, nameY, 'sc-name', tr(`scene.room.${slot}`)));
     if (slot !== 'archive') g.appendChild(label(doc, cx, nameY + 12, 'sc-sub', tr(`scene.sub.${slot}`)));
 
-    if (slot !== 'reception' && slot !== 'archive') {
-      const room = slot as RoomId;
+    if (!decor(slot)) {
+      const room = slot as SceneRoomId;
       // Done check, top-right corner.
       g.appendChild(
         staticGroup(

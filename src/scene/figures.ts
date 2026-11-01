@@ -136,3 +136,8 @@ export function rug(x: number, y: number, w: number, h: number, cls = 'sc-c-rug'
 export function waterCooler(x: number, y: number): string {
   return `<g transform="translate(${x} ${y})"><ellipse class="sc-shadow" cx="1" cy="8" rx="7" ry="2.4"/><rect class="sc-c-paper sc-st-line" x="-5" y="-2" width="10" height="10" rx="1.6" stroke-width="0.6"/><circle class="sc-c-water" cx="0" cy="-5" r="5"/><circle class="sc-c-paper" cx="-1.6" cy="-6.4" r="1.2" opacity="0.7"/></g>`;
 }
+
+/** A magnifying glass lying on a desk (search desk). */
+export function searchGlass(x: number, y: number): string {
+  return `<g transform="translate(${x} ${y}) rotate(-35)"><rect class="sc-wood-d" x="-1.1" y="3.6" width="2.2" height="6" rx="1"/><circle class="sc-c-glow-soft" r="4.2"/><circle class="sc-st-ink" fill="none" r="4.2" stroke-width="1.2"/></g>`;
+}

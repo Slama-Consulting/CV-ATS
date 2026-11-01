@@ -8,7 +8,12 @@ import { AI_ERROR_KINDS, type AiErrorKind, type RoomId } from '../types';
 export { ROOM_ORDER };
 
 export type RoomStatus = 'idle' | 'active' | 'done' | 'needs_key' | 'error';
-export type SpotId = RoomId | 'reception';
+/** The three desks of the job search (src/scene/searchEvents.ts); RoomId itself is unchanged. */
+export type SearchRoomId = 'search' | 'links' | 'scoring';
+export const SEARCH_ROOMS: readonly SearchRoomId[] = ['search', 'links', 'scoring'];
+export type SceneRoomId = RoomId | SearchRoomId;
+export type SpotId = SceneRoomId | 'reception';
+export type SourceErrorReason = 'blocked' | 'timeout' | 'changed' | 'forbidden';
 
 export interface RoomState {
   status: RoomStatus;
@@ -16,14 +21,18 @@ export interface RoomState {
   lines: string[];
   findings: number;
   errorKind?: AiErrorKind;
+  /** Search desk only: why the last source failed (source_error). */
+  errorReason?: SourceErrorReason;
 }
 
 export interface SceneState {
-  rooms: Record<RoomId, RoomState>;
+  rooms: Record<SceneRoomId, RoomState>;
   secretaryAt: SpotId;
-  active: RoomId | null;
+  active: SceneRoomId | null;
   /** The writer asked questions; the secretary waits at its door. */
   waitingAnswers: boolean;
+  /** Search mode: a link was opened, the secretary waits for the user's paste. */
+  waitingPaste: boolean;
   /** Number of rooms whose result went into the folder. */
   folder: number;
   done: boolean;
@@ -34,20 +43,21 @@ export interface SceneState {
 export const MAX_LINES = 6;
 
 export function initialState(): SceneState {
-  const rooms = {} as Record<RoomId, RoomState>;
-  for (const r of ROOM_ORDER) rooms[r] = { status: 'idle', lines: [], findings: 0 };
+  const rooms = {} as Record<SceneRoomId, RoomState>;
+  for (const r of [...ROOM_ORDER, ...SEARCH_ROOMS]) rooms[r] = { status: 'idle', lines: [], findings: 0 };
   return {
     rooms,
     secretaryAt: 'reception',
     active: null,
     waitingAnswers: false,
+    waitingPaste: false,
     folder: 0,
     done: false,
     hasCv: false,
   };
 }
 
-function withRoom(s: SceneState, room: RoomId, patch: Partial<RoomState>): SceneState {
+export function withRoom(s: SceneState, room: SceneRoomId, patch: Partial<RoomState>): SceneState {
   return { ...s, rooms: { ...s.rooms, [room]: { ...s.rooms[room], ...patch } } };
 }
 
