@@ -289,4 +289,6 @@ export const en: Record<string, string> = {
   'search.report.section.E': "Customization plan",
   'search.report.section.F': "Interview plan",
   'search.report.section.G': "Posting legitimacy",
+  'dossier.letter.placeholderWhy': "[TO COMPLETE: why this mission]",
+  'dossier.letter.placeholderMove': "[TO COMPLETE: my first move]",
 };

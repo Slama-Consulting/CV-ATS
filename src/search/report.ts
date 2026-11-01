@@ -55,7 +55,7 @@ function rateText(l: Listing): string {
   return range === '' ? '' : `${range} ${currency}/${unit}`;
 }
 
-function listingFacts(l: Listing): string {
+export function listingFacts(l: Listing): string {
   const rows: [string, string | undefined][] = [
     ['title', l.title],
     ['company', l.company],
@@ -90,7 +90,7 @@ function ruleText(rule: RuleScore, lang: Lang): string {
  * numbers of the offer text, minus experience-years phrases ("10 ans d'expérience requis"
  * describes the job, not the candidate). Bare digits only, so it adds no known names.
  */
-function offerNumbers(l: Listing, offer: string): string {
+export function offerNumbers(l: Listing, offer: string): string {
   const stripped = offer.replace(/\d+\s*\+?\s*(ans?|years?|yrs?)\b[^\n.]*/gi, '');
   const fromFacts = [l.rate?.min, l.rate?.max, l.onSiteDaysPerWeek].filter((n): n is number => n !== undefined);
   return [...fromFacts.map(String), ...(stripped.match(/\d+(?:[.,]\d+)?/g) ?? [])].join('\n');

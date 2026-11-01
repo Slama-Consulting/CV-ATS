@@ -289,4 +289,6 @@ export const fr: Record<string, string> = {
   'search.report.section.E': "Plan de personnalisation",
   'search.report.section.F': "Plan d'entretien",
   'search.report.section.G': "Légitimité de l'annonce",
+  'dossier.letter.placeholderWhy': "[À COMPLÉTER : pourquoi cette mission]",
+  'dossier.letter.placeholderMove': "[À COMPLÉTER : mon premier geste]",
 };
