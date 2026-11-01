@@ -198,7 +198,10 @@ describe('searchAnnouncement', () => {
     expect(searchAnnouncement(srcDone('apec', 4))).toBe('APEC : 4 annonce(s) reçue(s)');
     expect(searchAnnouncement(srcErr('apec', 'blocked'))).toBe('APEC : erreur (accès bloqué)');
     expect(searchAnnouncement(srcErr('apec', 'timeout'))).toBe('APEC : erreur (délai dépassé)');
-    expect(searchAnnouncement(srcErr('apec', 'changed'))).toBe('APEC : erreur (page modifiée)');
+    expect(searchAnnouncement(srcErr('apec', 'changed'))).toBe('APEC : erreur (aucune annonce reconnue)');
+    setLang('en');
+    expect(searchAnnouncement(srcErr('apec', 'changed'))).toBe('APEC: error (no listing recognised)');
+    setLang('fr');
     expect(searchAnnouncement(srcErr('apec', 'forbidden'))).toBe('APEC : erreur (lecture interdite)');
     expect(searchAnnouncement({ type: 'links_waiting', sourceId: 'indeed' })).toBe(
       'Indeed : ouvrez le lien, puis collez les résultats.',

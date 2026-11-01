@@ -64,6 +64,8 @@ export interface JobsTitlesActions {
   hasKey(): boolean;
   /** "Refine with AI": the app calls the model, then refreshes this view. */
   refine(): void;
+  /** Cost line of "Refine with AI" (only asked when a key is present). */
+  refineCost(): string;
   saveCustomSources(list: LinkSource[]): void;
   costLine(): string;
   /** The only action that starts a search. */
@@ -100,7 +102,15 @@ export function renderJobsTitles(state: AppState, actions: JobsTitlesActions): J
   });
   const addBtn = h('button', { id: 'jobs-title-add', type: 'button', class: 'btn btn--ghost' }, t('ui.jobs.titles.addBtn'));
   const refineBtn = actions.hasKey()
-    ? h('button', { id: 'jobs-refine', type: 'button', class: 'btn btn--ghost', onclick: () => actions.refine() }, t('ui.jobs.titles.refine'))
+    ? h(
+        'button',
+        { id: 'jobs-refine', type: 'button', class: 'btn btn--ghost', 'aria-describedby': 'jobs-refine-cost', onclick: () => actions.refine() },
+        t('ui.jobs.titles.refine'),
+      )
+    : null;
+  // A paid call: its cost is shown before the click.
+  const refineRow = refineBtn
+    ? h('div', { class: 'jobs-refine' }, refineBtn, h('p', { id: 'jobs-refine-cost', class: 'hint' }, actions.refineCost()))
     : null;
 
   function renderTitles(): void {
@@ -163,7 +173,7 @@ export function renderJobsTitles(state: AppState, actions: JobsTitlesActions): J
     titlesNone,
     titleList,
     field('jobs-title-new', t('ui.jobs.titles.add'), h('div', { class: 'key-row' }, newTitle, addBtn), t('ui.jobs.titles.addHint')),
-    refineBtn,
+    refineRow,
     titlesMsg,
   );
   // field() wired aria-describedby on the row: move it to the input itself.
@@ -345,9 +355,9 @@ export function renderJobsTitles(state: AppState, actions: JobsTitlesActions): J
     h('p', { class: 'hint' }, t('ui.jobs.sources.hint')),
     sourceList,
     h(
-      'div',
+      'fieldset',
       { class: 'jobs-site' },
-      h('p', { class: 'label' }, t('ui.jobs.site.legend')),
+      h('legend', { class: 'label' }, t('ui.jobs.site.legend')),
       field('jobs-site-label', t('ui.jobs.site.label'), siteLabel),
       field('jobs-site-url', t('ui.jobs.site.url'), siteUrl, t('ui.jobs.site.urlHint')),
       siteAdd,

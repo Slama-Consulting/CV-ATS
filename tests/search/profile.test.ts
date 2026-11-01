@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { defaultProfile, loadProfile, saveProfile, validateProfile } from '../../src/search/profile';
+import { MAX_PROFILE_SOURCES, defaultProfile, loadProfile, saveProfile, validateProfile } from '../../src/search/profile';
+import { DEFAULT_SOURCES, MAX_CUSTOM_SOURCES } from '../../src/search/sources';
 
 function mem(): Storage {
   const m = new Map<string, string>();
@@ -51,6 +52,21 @@ describe('validateProfile', () => {
     expect(p.weights.fit).toBe(0.4);
     expect(p.weights.remote).toBe(0.4);
     expect(p.contract).toBe('freelance');
+  });
+  it('keeps every catalogue source plus the custom cap (32 ids), unique, and no more', () => {
+    const ids = Array.from({ length: DEFAULT_SOURCES.length + MAX_CUSTOM_SOURCES + 3 }, (_, i) => `s${i}`);
+    expect(MAX_PROFILE_SOURCES).toBe(DEFAULT_SOURCES.length + MAX_CUSTOM_SOURCES);
+    expect(MAX_PROFILE_SOURCES).toBe(32);
+    expect(validateProfile({ sourceIds: ids }).sourceIds).toEqual(ids.slice(0, 32));
+    expect(validateProfile({ sourceIds: ['a', 'b', 'a', ' b ', 'c'] }).sourceIds).toEqual(['a', 'b', 'c']);
+  });
+  it('keeps an empty zone (no zone filter); only a missing or non-string zone falls back to France', () => {
+    expect(validateProfile({ zone: '' }).zone).toBe('');
+    expect(validateProfile({ zone: '   ' }).zone).toBe('');
+    expect(validateProfile({ zone: ' Lyon ' }).zone).toBe('Lyon');
+    expect(validateProfile({ zone: 'z'.repeat(90) }).zone).toBe('z'.repeat(80));
+    expect(validateProfile({}).zone).toBe('France');
+    expect(validateProfile({ zone: 5 }).zone).toBe('France');
   });
   it('handles non-objects', () => {
     expect(validateProfile(null)).toEqual(defaultProfile());

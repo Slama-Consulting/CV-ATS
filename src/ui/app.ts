@@ -15,7 +15,7 @@ import { estimateSearchCostEur, runSearch, type SearchResult } from '../search/o
 import { loadProfile, saveProfile, validateProfile } from '../search/profile';
 import { DEFAULT_SOURCES, loadCustomSources, saveCustomSources, type LinkSource } from '../search/sources';
 import { saveSearch } from '../search/store';
-import { suggestTitles, suggestTitlesWithAi } from '../search/titles';
+import { estimateTitlesCostEur, suggestTitles, suggestTitlesWithAi } from '../search/titles';
 import { AiError, type ExtractedDoc, type Lang, type Offer } from '../types';
 import { focusHeading, h } from './dom';
 import { currentCvText, formatEur, loadCvFile, oversizeCv, resolveCvInput } from './cvInput';
@@ -289,7 +289,9 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
   function openHistory(): void {
     // A paid run in progress is never interrupted by a stray click.
     if (historyBtn.disabled) return;
-    if (state.screen !== 'history') cameFrom = state.screen;
+    // A finished search screen is not rebuilt: Back goes to its offers, or to screen 2 without any.
+    if (state.screen === 'searching') cameFrom = state.jobs?.listings.length ? 'offers' : 'titles';
+    else if (state.screen !== 'history') cameFrom = state.screen;
     show('history');
   }
 
@@ -710,6 +712,11 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     return renderJobsTitles(state, {
       hasKey: () => getClient() !== undefined,
       refine: () => void refineTitles(),
+      refineCost: () => {
+        const client = getClient();
+        const cvChars = state.jobs?.cvText.length ?? 0;
+        return client ? t('ui.jobs.titles.refineCost', { cost: formatEur(estimateTitlesCostEur(client, cvChars), getLang()) }) : '';
+      },
       saveCustomSources: (list) => saveCustomSources(storage, list),
       costLine: jobsCostLine,
       launch: startSearch,
@@ -819,7 +826,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     refineAbort?.abort();
     state.screen = 'searching';
     historyBtn.disabled = true;
-    const v = renderJobsSearch(restartSearch);
+    const v = renderJobsSearch(restartSearch, client !== undefined);
     view = v;
     main.replaceChildren(v.el);
     setResolver(token, catalogue);

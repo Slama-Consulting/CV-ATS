@@ -78,6 +78,15 @@ const SYSTEM: Record<Lang, string> = {
     'worded as they appear in job postings, no duplicates.',
 };
 
+const TITLES_MAX_TOKENS = 400;
+const TITLES_PROMPT_CHARS = 600;
+
+/** Upper bound of one suggestTitlesWithAi call: the capped CV plus the prompt, 400 output tokens. */
+export function estimateTitlesCostEur(client: AiClient, cvChars: number): number {
+  const chars = Math.min(Math.max(0, Math.floor(cvChars) || 0), MAX_CV_CHARS) + TITLES_PROMPT_CHARS;
+  return client.estimateCostEur(chars, TITLES_MAX_TOKENS);
+}
+
 /** Titles proposed by the model from the (capped, fenced) CV. */
 export async function suggestTitlesWithAi(
   client: AiClient,
@@ -89,7 +98,7 @@ export async function suggestTitlesWithAi(
     system: SYSTEM[lang],
     user: fenceUntrusted('cv', capAtLine(cvText, MAX_CV_CHARS)),
     schemaName: 'job_titles',
-    maxTokens: 400,
+    maxTokens: TITLES_MAX_TOKENS,
     signal,
   });
   const data = parseJsonObject(raw);

@@ -10,6 +10,7 @@ import { estimateSearchCostEur, type OrchestratorDeps, type SearchInput, type Se
 import { PROFILE_KEY } from '../../src/search/profile';
 import { CUSTOM_SOURCES_KEY, DEFAULT_SOURCES } from '../../src/search/sources';
 import { RUNS_KEY } from '../../src/search/store';
+import { estimateTitlesCostEur } from '../../src/search/titles';
 import type { Listing, ScoredListing, SearchProfile } from '../../src/search/types';
 import { createApp, type AppDeps } from '../../src/ui/app';
 import { formatEur } from '../../src/ui/cvInput';
@@ -644,7 +645,41 @@ describe('screen 3: the animated search and the paste panel', () => {
     expect(link.getAttribute('href')).toBe('https://www.comet.co/');
     expect(link.getAttribute('rel')).toBe('noopener noreferrer');
     expect(link.textContent).toBe('Ouvrir Comet');
-    expect($(h.root, '#paste-hint').textContent).toBe('Ouvrez le site et lancez votre recherche, puis collez les résultats.');
+    expect($(h.root, '#paste-hint').textContent).toBe(
+      'Ouvrez le site et trouvez une annonce. Sans clé, une seule annonce est lue par collage : copiez son texte et collez-le ici.',
+    );
+  });
+
+  it('paste hints: without a key one listing per paste (exact), with a key a results page (exact), both kinds of source', async () => {
+    const run: RunSearchFn = async (deps, _i, _e, signal) => {
+      await deps.askPaste('indeed', signal);
+      await deps.askPaste('comet', signal);
+      return EMPTY;
+    };
+    const cases: [string, string, string][] = [
+      [
+        '',
+        'La recherche s’ouvre dans un nouvel onglet. Sans clé, une seule annonce est lue par collage : ouvrez une annonce, copiez son texte et collez-le ici.',
+        'Ouvrez le site et trouvez une annonce. Sans clé, une seule annonce est lue par collage : copiez son texte et collez-le ici.',
+      ],
+      [
+        'sk-test',
+        'La recherche s’ouvre dans un nouvel onglet. Sélectionnez la page de résultats, copiez-la et collez-la ici.',
+        'Ouvrez le site et lancez votre recherche, puis collez les résultats.',
+      ],
+    ];
+    for (const [key, searchHint, homeHint] of cases) {
+      const h = mount({ run });
+      await toTitles(h, key);
+      launch(h);
+      await flush();
+      expect($(h.root, '#paste-hint').textContent).toBe(searchHint);
+      $<HTMLButtonElement>(h.root, '#paste-skip').click();
+      await flush();
+      expect($(h.root, '#paste-hint').textContent).toBe(homeHint);
+      h.app.destroy();
+      h.root.remove();
+    }
   });
 
   it('"Passer cette source" resolves null, "Analyser" resolves the text; one panel at a time; blank Analyser is refused', async () => {
@@ -811,7 +846,7 @@ describe('screen 3: the animated search and the paste panel', () => {
     expect($(h.root, '#jobs-summary-msg').textContent).toBe('Recherche terminée : aucune offre retenue.');
     expect($$(summary, '.jobs-summary__errors li').map((li) => li.firstChild!.textContent)).toEqual([
       'Indeed : accès refusé par le site',
-      'APEC : aucune annonce reconnue : aucun résultat ou page modifiée',
+      'APEC : aucune annonce reconnue (aucun résultat ou page modifiée)',
       'Free-Work : le moteur n’a pas répondu à temps',
       'Upwork : lecture du collage impossible',
     ]);
@@ -871,5 +906,180 @@ describe('screen 3: the animated search and the paste panel', () => {
     release();
     await flush();
     expect($<HTMLButtonElement>(h.root, '#history-link').disabled).toBe(false);
+  });
+});
+
+describe('fix round 1', () => {
+  const customs = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ label: `Site ${i}`, urlTemplate: `https://s${i}.example.com/?q={mots}` }));
+
+  it('I1: 25 checked sources (12 catalogue + 13 custom) all reach runSearch and the saved profile', async () => {
+    window.localStorage.setItem(CUSTOM_SOURCES_KEY, JSON.stringify(customs(13)));
+    const h = mount();
+    await toTitles(h);
+    for (const b of $$<HTMLInputElement>(h.root, '#jobs-sources input[type="checkbox"]')) check(b, true);
+    expect(checkedSources(h)).toHaveLength(25);
+    launch(h);
+    await flush();
+    const deps = h.runSearch.mock.calls[0]![0] as OrchestratorDeps;
+    const sent = (h.runSearch.mock.calls[0]![1] as SearchInput).profile.sourceIds;
+    expect(sent).toEqual(deps.catalogue.map((s) => s.id));
+    expect(sent).toHaveLength(25);
+    expect(new Set(sent).size).toBe(25);
+    expect(savedProfile().sourceIds).toEqual(sent);
+  });
+
+  it('I1: the full 32 (12 + 20 custom) are kept', async () => {
+    window.localStorage.setItem(CUSTOM_SOURCES_KEY, JSON.stringify(customs(20)));
+    const h = mount();
+    await toTitles(h);
+    for (const b of $$<HTMLInputElement>(h.root, '#jobs-sources input[type="checkbox"]')) check(b, true);
+    launch(h);
+    await flush();
+    expect((h.runSearch.mock.calls[0]![1] as SearchInput).profile.sourceIds).toHaveLength(32);
+  });
+
+  it('I2: an emptied zone stays empty (saved, sent to the search, shown again after Start over and after Back)', async () => {
+    const h = mount();
+    await toTitles(h);
+    type($(h.root, '#jobs-zone'), '');
+    launch(h);
+    await flush();
+    expect(savedProfile().zone).toBe('');
+    expect((h.runSearch.mock.calls[0]![1] as SearchInput).profile.zone).toBe('');
+    $<HTMLButtonElement>(h.root, '#jobs-restart').click();
+    expect($<HTMLInputElement>(h.root, '#jobs-zone').value).toBe('');
+    $<HTMLButtonElement>(h.root, '#jobs-back').click();
+    $<HTMLButtonElement>(h.root, '#jobs-continue').click();
+    await flush();
+    expect($<HTMLInputElement>(h.root, '#jobs-zone').value).toBe('');
+    h.app.destroy();
+    h.root.remove();
+    // A new visit reads the saved empty zone back.
+    const again = mount();
+    await toTitles(again);
+    expect($<HTMLInputElement>(again.root, '#jobs-zone').value).toBe('');
+  });
+
+  it('I2: the zone is passed to the engine request as typed, including empty', async () => {
+    const h = mount({ engine: { sources: [{ id: 'free-work', label: 'Free-Work' }] } });
+    await toTitles(h);
+    type($(h.root, '#jobs-zone'), '');
+    launch(h);
+    await flush();
+    expect((h.runSearch.mock.calls[0]![1] as SearchInput).profile.zone).toBe('');
+  });
+
+  it('I3: without a key the jobs tab shows the one-listing-per-paste note, not the ATS banner; with a key neither', async () => {
+    const h = mount();
+    await openJobs(h);
+    const note = $(h.root, '#jobs-no-key');
+    expect(note.textContent).toBe(
+      'Sans clé : une seule annonce est lue par collage. Collez une annonce, ou ajoutez une clé pour lire une page de résultats.',
+    );
+    expect(note.hidden).toBe(false);
+    expect($(h.root, '#no-key-banner').hidden).toBe(true);
+    type($(h.root, '#api-key'), 'sk-test');
+    expect(note.hidden).toBe(true);
+    $<HTMLButtonElement>(h.root, '#tab-analyze').click();
+    type($(h.root, '#api-key'), '');
+    expect($(h.root, '#no-key-banner').hidden).toBe(false);
+    $<HTMLButtonElement>(h.root, '[data-lang="en"]').click();
+    $<HTMLButtonElement>(h.root, '#tab-jobs').click();
+    expect($(h.root, '#jobs-no-key').textContent).toBe(
+      'Without a key: one listing is read per paste. Paste one listing, or add a key to read a results page.',
+    );
+    expect($(h.root, '#no-key-banner').hidden).toBe(true);
+  });
+
+  it('« Affiner avec l’IA » shows its estimated cost next to it', async () => {
+    const h = mount();
+    await toTitles(h, 'sk-test');
+    const eur = estimateTitlesCostEur(h.client, CV_TEXT.length);
+    expect(eur).toBeGreaterThan(0);
+    expect($(h.root, '#jobs-refine-cost').textContent).toBe(`Coût estimé : jusqu’à ~${formatEur(eur, 'fr')} (un appel à l’API).`);
+    expect($(h.root, '#jobs-refine').getAttribute('aria-describedby')).toBe('jobs-refine-cost');
+  });
+
+  it('History → Back after a search with offers returns to the offers; without offers to screen 2', async () => {
+    const result: SearchResult = { ...EMPTY, listings: [S(L(1), 4)] };
+    const h = mount({ run: async () => result });
+    await toTitles(h);
+    launch(h);
+    await flush();
+    $<HTMLButtonElement>(h.root, '#history-link').click();
+    $<HTMLButtonElement>(h.root, '#history-back').click();
+    expect(h.root.querySelector('#jobs-offers-heading')).not.toBeNull();
+    h.app.destroy();
+    h.root.remove();
+
+    const none = mount();
+    await toTitles(none);
+    launch(none);
+    await flush();
+    $<HTMLButtonElement>(none.root, '#history-link').click();
+    $<HTMLButtonElement>(none.root, '#history-back').click();
+    expect(none.root.querySelector('#jobs-titles-heading')).not.toBeNull();
+  });
+
+  it('« Ajouter un site » is a legend of its own fieldset', async () => {
+    const h = mount();
+    await toTitles(h);
+    const set = $(h.root, '#jobs-site-label').closest('fieldset')!;
+    expect(set.querySelector(':scope > legend')!.textContent).toBe('Ajouter un site');
+  });
+
+  it('paste panel labels are not kept after the panel: a language switch relabels only the live panel', async () => {
+    const got: (string | null)[] = [];
+    const h = mount({ run: pastingRun(['indeed', 'apec', 'upwork'], got) });
+    await toTitles(h);
+    launch(h);
+    await flush();
+    $<HTMLButtonElement>(h.root, '#paste-skip').click();
+    await flush();
+    $<HTMLButtonElement>(h.root, '#paste-skip').click();
+    await flush();
+    $<HTMLButtonElement>(h.root, '[data-lang="en"]').click();
+    expect($(h.root, '#paste-title').textContent).toBe('Results from Upwork');
+    expect($$(h.root, '#paste-panel')).toHaveLength(1);
+  });
+
+  it('Cancel then immediate re-launch: the old run’s late askPaste is ignored, its events dropped, the new resolver kept', async () => {
+    window.localStorage.setItem(CUSTOM_SOURCES_KEY, JSON.stringify(customs(1)));
+    let releaseOld!: () => void;
+    const gate = new Promise<void>((r) => (releaseOld = r));
+    const late: (string | null)[] = [];
+    let calls = 0;
+    const run: RunSearchFn = async (deps, _i, emit, signal) => {
+      calls++;
+      if (calls === 1) {
+        await deps.askPaste('indeed', signal).catch(() => null);
+        await gate; // the user has cancelled and re-launched meanwhile
+        emit({ type: 'source_started', sourceId: 'old-run' });
+        late.push(await deps.askPaste('apec', signal));
+        return { ...EMPTY, listings: [S(L(9, { title: 'OLD' }), 5)] };
+      }
+      emit({ type: 'links_waiting', sourceId: 'upwork' });
+      return deps.askPaste('upwork', signal).then(() => EMPTY);
+    };
+    const h = mount({ run });
+    await toTitles(h);
+    launch(h);
+    await flush();
+    $<HTMLButtonElement>(h.root, '#jobs-cancel').click();
+    launch(h);
+    await flush();
+    const customId = (h.runSearch.mock.calls[1]![0] as OrchestratorDeps).catalogue.find((s) => s.label === 'Site 0')!.id;
+    expect(sourceLabel(customId)).toBe('Site 0');
+    type($(h.root, '#paste-text'), 'texte du nouveau run');
+    releaseOld();
+    await flush();
+    expect(late).toEqual([null]);
+    expect(h.searchScene.handle.mock.calls.map((c) => c[0])).not.toContainEqual({ type: 'source_started', sourceId: 'old-run' });
+    expect(sourceLabel(customId)).toBe('Site 0'); // the old run's finally did not clear it
+    expect(h.root.querySelector('#jobs-summary')).toBeNull();
+    expect($(h.root, '#paste-title').textContent).toBe('Résultats de Upwork');
+    expect($<HTMLTextAreaElement>(h.root, '#paste-text').value).toBe('texte du nouveau run');
+    expect(window.localStorage.getItem(RUNS_KEY)).toBeNull();
   });
 });

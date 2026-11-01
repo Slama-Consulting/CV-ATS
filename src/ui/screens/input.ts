@@ -202,6 +202,14 @@ export function renderInput(state: AppState, actions: InputActions): InputView {
     t('ui.jobs.continue'),
   );
   const jobsKeySlot = h('div', { class: 'jobs-key' });
+  // The key panel's own banner speaks of the analysis (ATS checks, rewrite): the jobs tab has its own note.
+  const jobsNoKey = h('p', { id: 'jobs-no-key', class: 'note note--warn' }, t('ui.jobs.noKey'));
+  const atsBanner = keyPanel.el.querySelector<HTMLElement>('#no-key-banner');
+  function applyBanners(): void {
+    const noKey = state.key.trim() === '';
+    jobsNoKey.hidden = !noKey;
+    if (atsBanner) atsBanner.hidden = !noKey || state.tab === 'jobs';
+  }
   const panelJobs = h(
     'div',
     { id: 'panel-jobs', role: 'tabpanel', 'aria-labelledby': 'tab-jobs', class: 'tabpanel' },
@@ -216,6 +224,7 @@ export function renderInput(state: AppState, actions: InputActions): InputView {
         ...jobsPicker.nodes,
       ),
       jobsKeySlot,
+      jobsNoKey,
       engineStatus,
       h('div', { class: 'form-footer' }, jobsError, jobsContinue),
     ),
@@ -245,6 +254,7 @@ export function renderInput(state: AppState, actions: InputActions): InputView {
       form.insertBefore(keyPanel.el, formFooter);
       if (keyStep) keyStep.textContent = '3';
     }
+    applyBanners();
     if (tab === 'model' && !panelModel.hasChildNodes()) actions.mountModel(panelModel);
     if (tab !== 'model' && panelModel.hasChildNodes()) {
       // Leaving the tab: the model screen releases its listeners; its state lives on.
@@ -270,6 +280,7 @@ export function renderInput(state: AppState, actions: InputActions): InputView {
     if (formError.textContent !== errText) formError.textContent = errText;
     launch.textContent = t(state.key.trim() ? 'ui.launch.full' : 'ui.launch.partial');
     keyPanel.refresh();
+    applyBanners();
   }
 
   setTab(state.tab);

@@ -54,7 +54,8 @@ function fmt(n: number): string {
   return new Intl.NumberFormat(getLang() === 'fr' ? 'fr-FR' : 'en-GB').format(n);
 }
 
-export function renderJobsSearch(onCancel: () => void): JobsSearchView {
+/** `hasKey`: with a key a pasted results page is read by the model; without, one listing per paste. */
+export function renderJobsSearch(onCancel: () => void, hasKey: boolean): JobsSearchView {
   const heading = h('h1', { id: 'jobs-search-heading', class: 'screen__title' });
   const intro = h('p', { class: 'screen__lead' });
   const sceneRoot = h('div', { class: 'scene-host' });
@@ -76,6 +77,15 @@ export function renderJobsSearch(onCancel: () => void): JobsSearchView {
     apply();
     labels.push(apply);
   };
+  /** Labels of the current paste panel only: reset with each panel, so closed panels are not kept. */
+  let panelLabels: Array<() => void> = [];
+  const plabel = (node: HTMLElement, text: () => string) => {
+    const apply = () => {
+      node.textContent = text();
+    };
+    apply();
+    panelLabels.push(apply);
+  };
   label(heading, () => t('ui.jobs.search.heading'));
   label(intro, () => t('ui.jobs.search.lead'));
   label(cancel, () => t('ui.jobs.search.cancel'));
@@ -90,14 +100,18 @@ export function renderJobsSearch(onCancel: () => void): JobsSearchView {
     closePaste(); // one panel at a time
     if (signal.aborted) return Promise.resolve(null);
     const name = source?.label ?? sourceId;
+    panelLabels = [];
+    // Without a key each paste is read locally as ONE listing (parseSingleOffer): the texts say so.
+    const homeHint = hasKey ? 'ui.jobs.paste.homeHint' : 'ui.jobs.paste.homeHintNoKey';
+    const searchHint = hasKey ? 'ui.jobs.paste.hint' : 'ui.jobs.paste.hintNoKey';
     return new Promise((resolve) => {
       const title = h('h2', { id: 'paste-title', class: 'card__title' });
-      label(title, () => t('ui.jobs.paste.title', { source: name }));
+      plabel(title, () => t('ui.jobs.paste.title', { source: name }));
       const target = sourceHref(source, titles);
       const link = target ? externalLink('paste-link', target.href) : null;
-      if (link) label(link, () => t(target!.home ? 'ui.jobs.paste.openHome' : 'ui.jobs.paste.open', { source: name }));
+      if (link) plabel(link, () => t(target!.home ? 'ui.jobs.paste.openHome' : 'ui.jobs.paste.open', { source: name }));
       const hint = h('p', { id: 'paste-hint', class: 'hint' });
-      label(hint, () => t(target?.home || !target ? 'ui.jobs.paste.homeHint' : 'ui.jobs.paste.hint'));
+      plabel(hint, () => t(target?.home || !target ? homeHint : searchHint));
       const text = h('textarea', {
         id: 'paste-text',
         class: 'field field--area',
@@ -106,16 +120,16 @@ export function renderJobsSearch(onCancel: () => void): JobsSearchView {
         'aria-describedby': 'paste-hint paste-count',
       });
       const count = h('p', { id: 'paste-count', class: 'hint' });
-      label(count, () => t('ui.jobs.paste.count', { n: fmt(text.value.length), max: fmt(MAX_PASTE_CHARS) }));
+      plabel(count, () => t('ui.jobs.paste.count', { n: fmt(text.value.length), max: fmt(MAX_PASTE_CHARS) }));
       const msg = h('p', { id: 'paste-msg', class: 'form-error', 'aria-live': 'assertive' });
       let msgKey = '';
-      label(msg, () => (msgKey ? t(msgKey) : ''));
+      plabel(msg, () => (msgKey ? t(msgKey) : ''));
       const analyze = h('button', { id: 'paste-analyze', type: 'button', class: 'btn btn--primary' });
       const skip = h('button', { id: 'paste-skip', type: 'button', class: 'btn btn--ghost' });
-      label(analyze, () => t('ui.jobs.paste.analyze'));
-      label(skip, () => t('ui.jobs.paste.skip'));
+      plabel(analyze, () => t('ui.jobs.paste.analyze'));
+      plabel(skip, () => t('ui.jobs.paste.skip'));
       const textLabel = h('label', { for: 'paste-text', class: 'label' });
-      label(textLabel, () => t('ui.jobs.paste.label'));
+      plabel(textLabel, () => t(hasKey ? 'ui.jobs.paste.label' : 'ui.jobs.paste.labelNoKey'));
 
       const box = h(
         'section',
@@ -237,6 +251,7 @@ export function renderJobsSearch(onCancel: () => void): JobsSearchView {
     showFailed,
     relabel() {
       for (const apply of labels) apply();
+      for (const apply of panelLabels) apply();
     },
   };
 }
