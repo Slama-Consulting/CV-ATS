@@ -14,8 +14,12 @@ import {
   type SourceErrorReason,
 } from './rooms';
 
+/** What a source error can say: the engine's reasons plus a paste that could not be read. */
+export type SceneSourceErrorReason = Extract<EngineEvent, { type: 'source_error' }>['reason'] | 'parse_failed';
+
 export type SearchSceneEvent =
-  | EngineEvent
+  | Exclude<EngineEvent, { type: 'source_error' }>
+  | { type: 'source_error'; sourceId: string; reason: SceneSourceErrorReason }
   | { type: 'links_waiting'; sourceId: string }
   | { type: 'links_pasted'; sourceId: string }
   | { type: 'scoring_started' }
@@ -24,12 +28,26 @@ export type SearchSceneEvent =
 /** A listing title longer than this is cut for display (the full title stays in the offer list). */
 export const MAX_TITLE_CHARS = 160;
 
-const REASONS: readonly string[] = ['blocked', 'timeout', 'changed', 'forbidden'] satisfies SourceErrorReason[];
+const REASONS: readonly string[] = ['blocked', 'timeout', 'changed', 'forbidden', 'parse_failed'] satisfies SourceErrorReason[];
 
-/** Catalogue label of a source; an unknown id is shown as its own text. */
-export function sourceLabel(sourceId: string): string {
+/** Resolves labels the default catalogue does not know (custom sites); undefined = unknown. */
+export type SourceLabelResolver = (sourceId: string) => string | undefined;
+
+let defaultResolver: SourceLabelResolver | undefined;
+
+/**
+ * The screen sets the resolver of the running search (catalogue incl. custom sources) and clears it
+ * afterwards. A setter rather than an extra reduce argument: `events.reduce(reduceSearch, s)` would
+ * pass the array index in that position.
+ */
+export function setSourceLabelResolver(resolver: SourceLabelResolver | undefined): void {
+  defaultResolver = resolver;
+}
+
+/** Label of a source: the resolver first, then the default catalogue; an unknown id is shown as its own text. */
+export function sourceLabel(sourceId: string, resolver: SourceLabelResolver | undefined = defaultResolver): string {
   const id = String(sourceId);
-  return DEFAULT_SOURCES.find((s) => s.id === id)?.label ?? id;
+  return resolver?.(id) ?? DEFAULT_SOURCES.find((s) => s.id === id)?.label ?? id;
 }
 
 /** Short label of a source error; an unknown reason gets the generic label. */
@@ -87,6 +105,14 @@ export function reduceSearch(prev: SceneState, e: SearchSceneEvent): SceneState 
     }
     case 'source_error': {
       const reason = REASONS.includes(e.reason) ? (e.reason as SourceErrorReason) : undefined;
+      if (e.reason === 'parse_failed') {
+        // The paste desk failed, not the search desk: it turns red with the reason, and the failure
+        // is counted once on the search desk so the final verdict can say "n source(s) failed".
+        const links = s.rooms.links;
+        const next = withRoom(s, 'links', { status: 'error', errorReason: 'parse_failed', errors: (links.errors ?? 0) + 1 });
+        const counted = withRoom(next, 'search', { errors: (s.rooms.search.errors ?? 0) + 1 });
+        return addLine(counted, 'links', t('scene.search.line.error', { source: sourceLabel(e.sourceId), reason: sourceErrorLabel(e.reason) }));
+      }
       const next = withRoom(s, 'search', { status: 'error', errorReason: reason, errors: (s.rooms.search.errors ?? 0) + 1 });
       return addLine(next, 'search', t('scene.search.line.error', { source: sourceLabel(e.sourceId), reason: sourceErrorLabel(e.reason) }));
     }
@@ -95,7 +121,7 @@ export function reduceSearch(prev: SceneState, e: SearchSceneEvent): SceneState 
       return { ...addLine(next, 'links', t('scene.search.line.links', { source: sourceLabel(e.sourceId) })), waitingPaste: true };
     }
     case 'links_pasted': {
-      const next = addLine(withRoom(s, 'links', { status: 'done' }), 'links', t('scene.search.line.pasted', { source: sourceLabel(e.sourceId) }));
+      const next = addLine(withRoom(s, 'links', { status: 'done', findings: s.rooms.links.findings + 1 }), 'links', t('scene.search.line.pasted', { source: sourceLabel(e.sourceId) }));
       return { ...next, folder: s.folder + 1, waitingPaste: false };
     }
     case 'scoring_started':
@@ -108,9 +134,14 @@ export function reduceSearch(prev: SceneState, e: SearchSceneEvent): SceneState 
         if (next.rooms[r].status === 'active') next = withRoom(next, r, { status: 'done' });
       }
       // Final verdict of the search desk: done if any source succeeded, error only if all failed.
-      const ok = next.rooms.search.findings;
+      // Pastes that were read count as successes (a pasted source = links_pasted without a parse_failed).
+      const engineOk = next.rooms.search.findings;
       const errors = next.rooms.search.errors ?? 0;
-      if (ok + errors > 0) next = withRoom(next, 'search', { status: ok > 0 ? 'done' : 'error' });
+      const pasteOk = Math.max(0, next.rooms.links.findings - (next.rooms.links.errors ?? 0));
+      const ok = engineOk + pasteOk;
+      if (engineOk + errors > 0) {
+        next = withRoom(next, 'search', { status: ok > 0 ? 'done' : 'error', ...(errors > 0 && { findings: ok }) });
+      }
       return { ...next, active: null, secretaryAt: 'reception', done: true, hasCv: false, waitingPaste: false };
     }
     default:

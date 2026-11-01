@@ -101,6 +101,7 @@ export const en: Record<string, string> = {
   'scene.search.error.timeout': 'timed out',
   'scene.search.error.changed': 'page changed',
   'scene.search.error.forbidden': 'reading forbidden',
+  'scene.search.error.parse_failed': 'could not read the pasted results',
   'scene.search.error.unknown': 'read failed',
   'scene.search.announce.started': 'Reading {source}',
   'scene.search.announce.done': '{source}: {count} listing(s) received',

@@ -682,3 +682,98 @@ describe('estimateSearchCostEur', () => {
     expect(estimateSearchCostEur(real, { pasteSources: 0, listings: 10, reports: 10 })).toBeGreaterThan(estimateSearchCostEur(real, { pasteSources: 0, listings: 10, reports: 5 }));
   });
 });
+
+describe('fix round 1', () => {
+  it('a paste that cannot be parsed emits a parse_failed source_error right after links_pasted (exact sequence)', async () => {
+    const { deps, askPaste } = makeDeps({ client: fakeClient() });
+    askPaste.mockResolvedValue('texte');
+    parseMock.mockRejectedValue(new AiError('bad_response', 'x'));
+    const { events, emit } = collector();
+    await runSearch(deps, { profile: profile({ sourceIds: ['apec'] }), cvText: CV }, emit, new AbortController().signal);
+    expect(events).toEqual([
+      { type: 'links_waiting', sourceId: 'apec' },
+      { type: 'links_pasted', sourceId: 'apec' },
+      { type: 'source_error', sourceId: 'apec', reason: 'parse_failed' },
+      { type: 'scoring_started' },
+      { type: 'scoring_done', count: 0 },
+      { type: 'done' },
+    ]);
+  });
+
+  it.each([[null], [''], ['   \n']])('a blank paste (%j) is a skipped source: no parse, no links_pasted', async (blank) => {
+    for (const client of [undefined, fakeClient()]) {
+      parseMock.mockClear();
+      const { deps, askPaste } = makeDeps({ client });
+      askPaste.mockResolvedValue(blank);
+      const { events, emit } = collector();
+      const res = await runSearch(deps, { profile: profile({ sourceIds: ['apec'] }), cvText: CV }, emit, new AbortController().signal);
+      expect(res.pasteSkipped).toEqual(['apec']);
+      expect(res.sourceErrors).toEqual([]);
+      expect(parseMock).not.toHaveBeenCalled();
+      expect(events.map((e) => e.type)).toEqual(['links_waiting', 'scoring_started', 'scoring_done', 'done']);
+    }
+  });
+
+  it('each pasted offer is emitted as a listing event after links_pasted (exact sequence, 2 offers)', async () => {
+    const a = L(1, { sourceId: 'apec' });
+    const b = L(2, { sourceId: 'apec' });
+    const { deps, askPaste } = makeDeps({ client: fakeClient() });
+    askPaste.mockResolvedValue('page');
+    parseMock.mockResolvedValue([a, b]);
+    const { events, emit } = collector();
+    await runSearch(deps, { profile: profile({ sourceIds: ['apec'], maxReports: 0 }), cvText: CV }, emit, new AbortController().signal);
+    expect(events).toEqual([
+      { type: 'links_waiting', sourceId: 'apec' },
+      { type: 'links_pasted', sourceId: 'apec' },
+      { type: 'listing', listing: a },
+      { type: 'listing', listing: b },
+      { type: 'scoring_started' },
+      { type: 'scoring_done', count: 2 },
+      { type: 'done' },
+    ]);
+  });
+
+  it('an askPaste that rejects (not an abort) counts as skipped and the run still ends with done', async () => {
+    const { deps, askPaste } = makeDeps();
+    askPaste.mockRejectedValueOnce(new Error('ui broke')).mockResolvedValueOnce(null);
+    const { events, emit } = collector();
+    const res = await runSearch(deps, { profile: profile({ sourceIds: ['apec', 'indeed'] }), cvText: CV }, emit, new AbortController().signal);
+    expect(res.pasteSkipped).toEqual(['apec', 'indeed']);
+    expect(events[events.length - 1]).toEqual({ type: 'done' });
+  });
+
+  it('an askPaste that rejects BECAUSE of an abort still rejects the run', async () => {
+    const ac = new AbortController();
+    const { deps, askPaste } = makeDeps();
+    askPaste.mockImplementation(async () => {
+      ac.abort();
+      throw new Error('closed');
+    });
+    const { emit } = collector();
+    await expect(runSearch(deps, { profile: profile({ sourceIds: ['apec'] }), cvText: CV }, emit, ac.signal)).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('ties are ordered by plain code-unit comparison, whatever the locale (accented titles)', async () => {
+    const mk = (i: number, title: string) => L(i, { title, company: undefined, url: `https://example.com/t/${i}`, description: 'Mission Android Kotlin' });
+    const { engine } = okEngine([mk(1, 'Élan'), mk(2, 'Zèbre'), mk(3, 'Eclair')]);
+    const { deps } = makeDeps({ engine });
+    const { emit } = collector();
+    const res = await runSearch(deps, { profile: profile(), cvText: CV }, emit, new AbortController().signal);
+    expect(new Set(res.listings.map((s) => s.rule.score)).size).toBe(1);
+    expect(res.listings.map((s) => s.listing.title)).toEqual(['Eclair', 'Zèbre', 'Élan']);
+  });
+
+  it('a repeated source_error / source_done for the same source is recorded and forwarded once', async () => {
+    const { engine } = engineWith(async (on) => {
+      on({ type: 'source_error', sourceId: 'free-work', reason: 'blocked' });
+      on({ type: 'source_error', sourceId: 'free-work', reason: 'timeout' });
+      on({ type: 'source_done', sourceId: 'free-work', count: 0 });
+      return 'done';
+    });
+    const { deps } = makeDeps({ engine });
+    const { events, emit } = collector();
+    const res = await runSearch(deps, { profile: profile(), cvText: CV }, emit, new AbortController().signal);
+    expect(res.sourceErrors).toEqual([{ sourceId: 'free-work', reason: 'blocked' }]);
+    expect(events.filter((e) => e.type === 'source_error' || e.type === 'source_done')).toEqual([{ type: 'source_error', sourceId: 'free-work', reason: 'blocked' }]);
+  });
+});

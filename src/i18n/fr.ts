@@ -101,6 +101,7 @@ export const fr: Record<string, string> = {
   'scene.search.error.timeout': 'délai dépassé',
   'scene.search.error.changed': 'page modifiée',
   'scene.search.error.forbidden': 'lecture interdite',
+  'scene.search.error.parse_failed': 'lecture du collage impossible',
   'scene.search.error.unknown': 'échec de lecture',
   'scene.search.announce.started': 'Lecture de {source}',
   'scene.search.announce.done': '{source} : {count} annonce(s) reçue(s)',

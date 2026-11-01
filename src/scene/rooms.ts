@@ -13,7 +13,7 @@ export type SearchRoomId = 'search' | 'links' | 'scoring';
 export const SEARCH_ROOMS: readonly SearchRoomId[] = ['search', 'links', 'scoring'];
 export type SceneRoomId = RoomId | SearchRoomId;
 export type SpotId = SceneRoomId | 'reception';
-export type SourceErrorReason = 'blocked' | 'timeout' | 'changed' | 'forbidden';
+export type SourceErrorReason = 'blocked' | 'timeout' | 'changed' | 'forbidden' | 'parse_failed';
 
 export interface RoomState {
   status: RoomStatus;

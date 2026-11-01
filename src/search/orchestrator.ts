@@ -149,9 +149,12 @@ export async function runSearch(
       };
       const onEvent = (e: EngineEvent): void => {
         if (e.type === 'listing') collected.push(e.listing);
-        else if (e.type === 'source_done') finished.add(e.sourceId);
-        else if (e.type === 'source_error') {
+        else if (e.type === 'source_done' || e.type === 'source_error') {
+          // A source ends once: a repeated terminal event is dropped (no duplicate error, no double count).
+          if (finished.has(e.sourceId)) return;
           finished.add(e.sourceId);
+        }
+        if (e.type === 'source_error') {
           sourceErrors.push({ sourceId: e.sourceId, reason: e.reason });
         }
         // The engine's own `done` is not forwarded: the paste sources are still to come,
@@ -182,23 +185,36 @@ export async function runSearch(
     for (const sourceId of pasteSourceIds) {
       check();
       safeEmit({ type: 'links_waiting', sourceId });
-      const text = await raceAbort(deps.askPaste(sourceId, signal), signal);
+      let text: string | null;
+      try {
+        text = await raceAbort(deps.askPaste(sourceId, signal), signal);
+      } catch {
+        check(); // an abort rejects; any other failure of the UI counts as "skipped"
+        text = null;
+      }
       check();
-      if (text === null) {
+      if (text === null || typeof text !== 'string' || text.trim() === '') {
         pasteSkipped.push(sourceId);
         continue;
       }
       safeEmit({ type: 'links_pasted', sourceId });
+      const pasted: Listing[] = [];
       try {
         if (client) {
-          collected.push(...(await raceAbort(parsePastedResults(client, text, sourceId, signal), signal)));
+          pasted.push(...(await raceAbort(parsePastedResults(client, text, sourceId, signal), signal)));
         } else {
           const one = parseSingleOffer(text, sourceId);
-          if (one) collected.push(one);
+          if (one) pasted.push(one);
+        }
+        // Shown on the links desk, which is still the active one.
+        for (const listing of pasted) {
+          collected.push(listing);
+          safeEmit({ type: 'listing', listing });
         }
       } catch {
         check(); // an abort is not a parse failure
         sourceErrors.push({ sourceId, reason: 'parse_failed' });
+        safeEmit({ type: 'source_error', sourceId, reason: 'parse_failed' });
       }
     }
 
@@ -207,8 +223,9 @@ export async function runSearch(
     safeEmit({ type: 'scoring_started' });
     const kept = dedupe(collected);
     const listings: ScoredListing[] = kept.map((listing) => ({ listing, rule: scoreListing(listing, cvText, profile) }));
+    // Titles are compared by code unit, not localeCompare: the order must not depend on the browser's locale.
     // Array.prototype.sort is stable: equal score and equal title keep their arrival order.
-    listings.sort((a, b) => b.rule.score - a.rule.score || a.listing.title.localeCompare(b.listing.title));
+    listings.sort((a, b) => b.rule.score - a.rule.score || (a.listing.title < b.listing.title ? -1 : a.listing.title > b.listing.title ? 1 : 0));
     if (minStepMs > 0) await raceAbort(sleep(minStepMs, signal), signal);
     check();
     safeEmit({ type: 'scoring_done', count: listings.length });
@@ -248,7 +265,10 @@ export async function runSearch(
   }
 }
 
-/** Upper bound of what a search can cost in the API (local parsing and rules are free). */
+/**
+ * Upper bound of what a search can cost in the API (local parsing and rules are free).
+ * `listings` does not drive the estimate: scoring is local and free, and the number of reports is given by `reports`.
+ */
 export function estimateSearchCostEur(
   client: AiClient,
   p: { pasteSources: number; listings: number; reports: number },

@@ -14,6 +14,7 @@ import {
   MAX_TITLE_CHARS,
   reduceSearch,
   searchAnnouncement,
+  setSourceLabelResolver,
   sourceLabel,
   type SearchSceneEvent,
 } from '../../src/scene/searchEvents';
@@ -554,5 +555,80 @@ describe('fix round 1: final state of the search desk, pending paste, decor room
     expect(root.querySelector('[data-room="writer"] .sc-sub')?.textContent).toBe('réécrit le CV');
     expect(root.querySelector('[data-room="writer"] .scene-ticker')).not.toBeNull();
     a.destroy();
+  });
+});
+
+describe('parse_failed (a pasted page that could not be read)', () => {
+  const waiting = (sourceId: string): SearchSceneEvent => ({ type: 'links_waiting', sourceId });
+  const pasted = (sourceId: string): SearchSceneEvent => ({ type: 'links_pasted', sourceId });
+  const parseFailed = (sourceId: string): SearchSceneEvent => ({ type: 'source_error', sourceId, reason: 'parse_failed' });
+
+  it('turns the links desk red with its reason line, counts one failure, leaves the search desk status alone', () => {
+    const s = run([waiting('indeed'), pasted('indeed'), parseFailed('indeed')]);
+    expect(s.rooms.links.status).toBe('error');
+    expect(s.rooms.links.errorReason).toBe('parse_failed');
+    expect(s.rooms.links.lines.at(-1)).toBe('Indeed : lecture du collage impossible');
+    expect(s.rooms.search.status).toBe('idle');
+    expect(s.rooms.search.errors).toBe(1);
+    expect(s.waitingPaste).toBe(false);
+    expect(s.done).toBe(false);
+  });
+
+  it('engine success + failed paste: the search ends done with 1 success and 1 failure (partial), not red', () => {
+    const s = run([started('free-work'), srcDone('free-work', 3), waiting('indeed'), pasted('indeed'), parseFailed('indeed'), { type: 'done' }]);
+    expect(s.rooms.search.status).toBe('done');
+    expect(s.rooms.search.findings).toBe(1);
+    expect(s.rooms.search.errors).toBe(1);
+    expect(s.rooms.links.status).toBe('error');
+  });
+
+  it('one pasted source read + one failed: the search ends done (the read paste is a success)', () => {
+    const s = run([waiting('apec'), pasted('apec'), waiting('indeed'), pasted('indeed'), parseFailed('indeed'), { type: 'done' }]);
+    expect(s.rooms.search.status).toBe('done');
+    expect(s.rooms.search.findings).toBe(1);
+    expect(s.rooms.search.errors).toBe(1);
+  });
+
+  it('a single failed paste and nothing else: the search desk ends in error', () => {
+    const s = run([waiting('indeed'), pasted('indeed'), parseFailed('indeed'), { type: 'done' }]);
+    expect(s.rooms.search.status).toBe('error');
+    expect(s.rooms.search.findings).toBe(0);
+    expect(s.rooms.search.errors).toBe(1);
+  });
+
+  it('announces it in French and English', () => {
+    expect(searchAnnouncement(parseFailed('indeed'))).toBe('Indeed : erreur (lecture du collage impossible)');
+    setLang('en');
+    expect(searchAnnouncement(parseFailed('indeed'))).toBe('Indeed: error (could not read the pasted results)');
+    setLang('fr');
+  });
+
+  it('pasted listings land on the links desk (ticker), not on the search desk', () => {
+    const s = run([waiting('indeed'), pasted('indeed'), got(T1, 'indeed'), got(T2, 'indeed')]);
+    expect(s.rooms.links.lines.slice(-2)).toEqual([T1, T2]);
+    expect(s.rooms.search.lines).toEqual([]);
+  });
+});
+
+describe('source labels beyond the default catalogue', () => {
+  const custom = (id: string): string | undefined => (id === 'custom-mon-site-1' ? 'Mon site' : undefined);
+
+  it('an explicit resolver gives a custom label; the default catalogue and the raw id still work', () => {
+    expect(sourceLabel('custom-mon-site-1', custom)).toBe('Mon site');
+    expect(sourceLabel('free-work', custom)).toBe('Free-Work');
+    expect(sourceLabel('custom-inconnu', custom)).toBe('custom-inconnu');
+  });
+
+  it('the resolver set by the screen reaches the reducer lines and the announcements, and can be cleared', () => {
+    setSourceLabelResolver(custom);
+    try {
+      const s = run([{ type: 'links_waiting', sourceId: 'custom-mon-site-1' }]);
+      expect(s.rooms.links.lines.at(-1)).toContain('Mon site');
+      expect(searchAnnouncement({ type: 'links_pasted', sourceId: 'custom-mon-site-1' })).toBe('Mon site : résultats collés');
+      expect(searchAnnouncement({ type: 'links_pasted', sourceId: 'custom-x' })).toBe('custom-x : résultats collés');
+    } finally {
+      setSourceLabelResolver(undefined);
+    }
+    expect(searchAnnouncement({ type: 'links_pasted', sourceId: 'custom-mon-site-1' })).toBe('custom-mon-site-1 : résultats collés');
   });
 });
