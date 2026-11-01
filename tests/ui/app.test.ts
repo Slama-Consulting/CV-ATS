@@ -636,3 +636,236 @@ describe('footer', () => {
     expect(footer.textContent).toMatch(/MIT/);
   });
 });
+
+describe('stabilization: file input', () => {
+  function bigFile(): File {
+    const file = new File(['%PDF'], 'huge.pdf', { type: 'application/pdf' });
+    Object.defineProperty(file, 'size', { value: 16 * 1024 * 1024 });
+    return file;
+  }
+
+  async function pick(h: Harness, file: File): Promise<void> {
+    const input = $<HTMLInputElement>(h.root, '#cv-file');
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+  }
+
+  it('F1: a CV file over 15 MB is rejected before any reading, with a localized message', async () => {
+    const extract = vi.fn(async () => ({ text: CV_TEXT, pages: 1, hasText: true }));
+    const h = mount({ extract });
+    await pick(h, bigFile());
+    expect(extract).not.toHaveBeenCalled();
+    expect($(h.root, '#cv-status').textContent).toMatch(/15\s?Mo/);
+    $<HTMLButtonElement>(h.root, '[data-lang="en"]').click();
+    expect($(h.root, '#cv-status').textContent).toMatch(/15\s?MB/);
+  });
+
+  it('F1: while a file is being read, pasted text wins and Cancel is offered', async () => {
+    const h = mount({ extract: () => new Promise<ExtractedDoc>(() => {}) });
+    await pickFile(h);
+    const cancel = $<HTMLButtonElement>(h.root, '#cv-remove');
+    expect(cancel.hidden).toBe(false);
+    expect(cancel.textContent).toMatch(/annuler/i);
+    type($(h.root, '#cv-text'), CV_TEXT);
+    type($(h.root, '#offer-text'), OFFER_FR);
+    launch(h);
+    await flush();
+    expect(h.pipeline).toHaveBeenCalledTimes(1);
+    expect((h.pipeline.mock.calls[0][0] as PipelineInput).cv.text).toContain('Jane Doe');
+  });
+
+  it('F1: Cancel during reading drops the file and ignores the late result', async () => {
+    let finish!: (d: ExtractedDoc) => void;
+    const h = mount({ extract: () => new Promise<ExtractedDoc>((r) => (finish = r)) });
+    await pickFile(h);
+    $<HTMLButtonElement>(h.root, '#cv-remove').click();
+    expect($(h.root, '#cv-status').textContent).toBe('');
+    finish({ text: CV_TEXT, pages: 1, hasText: true });
+    await flush();
+    expect($(h.root, '#cv-status').textContent).toBe('');
+  });
+
+  it('F2: the form error clears when the file read finishes', async () => {
+    let finish!: (d: ExtractedDoc) => void;
+    const h = mount({ extract: () => new Promise<ExtractedDoc>((r) => (finish = r)) });
+    await pickFile(h);
+    type($(h.root, '#offer-text'), OFFER_FR);
+    launch(h);
+    await flush();
+    expect($(h.root, '#form-error').textContent).not.toBe('');
+    finish({ text: CV_TEXT, pages: 1, hasText: true });
+    await flush();
+    expect($(h.root, '#form-error').textContent).toBe('');
+  });
+
+  it('F2: the form error clears when the user edits the offer', async () => {
+    const h = mount();
+    type($(h.root, '#cv-text'), CV_TEXT);
+    launch(h);
+    await flush();
+    expect($(h.root, '#form-error').textContent).not.toBe('');
+    type($(h.root, '#offer-text'), OFFER_FR);
+    expect($(h.root, '#form-error').textContent).toBe('');
+  });
+
+  it('F6: images of a scanned CV are not kept in memory', async () => {
+    const { loadCvFile } = await import('../../src/ui/cvInput');
+    const scanned: ExtractedDoc = { text: '', pages: 2, hasText: false, images: ['data:image/jpeg;base64,xx'] };
+    const s = await loadCvFile(new File(['x'], 'scan.pdf'), async () => scanned);
+    expect(s.status).toBe('ok');
+    expect(s.doc && 'images' in s.doc).toBe(false);
+  });
+
+  it('F1: loadCvFile (shared by both tabs) refuses an oversize file without extracting', async () => {
+    const { loadCvFile } = await import('../../src/ui/cvInput');
+    const extract = vi.fn(async () => ({ text: CV_TEXT, pages: 1, hasText: true }));
+    const s = await loadCvFile(bigFile(), extract);
+    expect(s).toMatchObject({ status: 'error', error: 'too_big' });
+    expect(extract).not.toHaveBeenCalled();
+  });
+});
+
+describe('stabilization: form', () => {
+  it('F3: Enter in the API key or link field never submits the form', () => {
+    const h = mount();
+    type($(h.root, '#cv-text'), CV_TEXT);
+    type($(h.root, '#offer-text'), OFFER_FR);
+    for (const sel of ['#api-key', '#offer-link']) {
+      const ev = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      $(h.root, sel).dispatchEvent(ev);
+      expect(ev.defaultPrevented, sel).toBe(true);
+    }
+    // Enter elsewhere (the offer textarea) is left alone.
+    const ev = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    $(h.root, '#offer-text').dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+    expect(h.pipeline).not.toHaveBeenCalled();
+  });
+
+  for (const pasted of [
+    'indeed.fr/emploi/123',
+    'www.welcometothejungle.com/fr/jobs/42',
+    'https://jobs.example.com/42 Développeur Python senior',
+    'Offre : jobs.example.org/view?id=9',
+  ]) {
+    it(`F4: "${pasted}" is treated as a link → asks for the posting text`, async () => {
+      const h = mount();
+      type($(h.root, '#cv-text'), CV_TEXT);
+      type($(h.root, '#offer-text'), pasted);
+      launch(h);
+      await flush();
+      expect($(h.root, '#form-error').textContent).toMatch(/coll/i);
+      expect(h.pipeline).not.toHaveBeenCalled();
+    });
+  }
+
+  for (const title of ['Développeur Node.js / ASP.NET', 'Développeur Node.js/React', 'Dev vb.net socket.io']) {
+    it(`F4: the job title "${title}" (dotted tool names) is not a link`, async () => {
+      const h = mount();
+      type($(h.root, '#cv-text'), CV_TEXT);
+      type($(h.root, '#offer-text'), title);
+      launch(h);
+      await flush();
+      expect(h.pipeline).toHaveBeenCalledTimes(1);
+    });
+  }
+
+  it('F7: the cost line only changes its text when the value changes', async () => {
+    const h = mount();
+    type($(h.root, '#api-key'), 'sk-ant-x');
+    type($(h.root, '#cv-text'), CV_TEXT);
+    const cost = $(h.root, '#cost');
+    const records: MutationRecord[] = [];
+    const mo = new MutationObserver((r) => records.push(...r));
+    mo.observe(cost, { childList: true, characterData: true, subtree: true });
+    type($(h.root, '#offer-link'), 'a');
+    type($(h.root, '#offer-link'), 'ab');
+    await flush();
+    expect(records).toHaveLength(0);
+    mo.disconnect();
+  });
+
+  it('F11: a double click on Launch starts one pipeline only', async () => {
+    const h = mount();
+    type($(h.root, '#cv-text'), CV_TEXT);
+    type($(h.root, '#offer-text'), OFFER_FR);
+    const form = $<HTMLFormElement>(h.root, '#analyze-form');
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await flush();
+    expect(h.pipeline).toHaveBeenCalledTimes(1);
+  });
+
+  it('F11: switching language mid-run does not crash and relabels the questions form', async () => {
+    const h = mount({
+      script: async (emit, ask) => {
+        emit({ type: 'needs_answers', questions: [{ id: 'q1', question: 'Q ?' }] });
+        await ask([{ id: 'q1', question: 'Q ?' }]);
+        emit({ type: 'finished', score: full(70), before: full(60), cv: '# Jane' });
+      },
+    });
+    await fillAndRun(h, 'sk-ant-test');
+    const frTitle = $(h.root, '#questions-title').textContent;
+    const frSkip = $(h.root, '#questions-skip').textContent;
+    expect(() => $<HTMLButtonElement>(h.root, '[data-lang="en"]').click()).not.toThrow();
+    expect($(h.root, '#questions-title').textContent).not.toBe(frTitle);
+    expect($(h.root, '#questions-skip').textContent).not.toBe(frSkip);
+    expect($(h.root, '#questions-form label').textContent).toBe('Q ?');
+    $<HTMLButtonElement>(h.root, '#questions-skip').click();
+    await flush();
+    expect(h.root.querySelector('#see-results')).not.toBeNull();
+  });
+});
+
+describe('stabilization: page-level drop guard', () => {
+  it('F8: a file dropped outside the dropzone does not navigate away; restored on destroy', () => {
+    const h = mount();
+    for (const type of ['dragover', 'drop']) {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      document.body.dispatchEvent(ev);
+      expect(ev.defaultPrevented, type).toBe(true);
+    }
+    h.app.destroy();
+    for (const type of ['dragover', 'drop']) {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      document.body.dispatchEvent(ev);
+      expect(ev.defaultPrevented, type).toBe(false);
+    }
+    current = undefined;
+    h.root.remove();
+  });
+});
+
+describe('stabilization: results and editor', () => {
+  it('F7: a NaN total never renders "NaN"', async () => {
+    const nan: ScoreResult = { total: Number.NaN, kind: 'partial', parts: { ats: Number.NaN, keywords: 0 } };
+    const h = mount({ script: finishedScript(nan, nan, '') });
+    await fillAndRun(h);
+    showResults(h);
+    expect(h.root.textContent).not.toMatch(/NaN/);
+    for (const el of Array.from(h.root.querySelectorAll('[aria-label]'))) {
+      expect(el.getAttribute('aria-label')).not.toMatch(/NaN/);
+    }
+    expect($(h.root, '.gauge__num').textContent).toBe('0');
+  });
+
+  it('F7: the placeholder count only changes its text when the count changes', async () => {
+    const CV = '# Jane Doe\n- Led [À COMPLÉTER : taille] people';
+    const h = mount({ script: finishedScript(full(55), full(72), CV) });
+    await fillAndRun(h, 'sk-ant-test');
+    showResults(h);
+    $<HTMLButtonElement>(h.root, '#edit-cv').click();
+    const count = $(h.root, '#todo-count');
+    const records: MutationRecord[] = [];
+    const mo = new MutationObserver((r) => records.push(...r));
+    mo.observe(count, { childList: true, characterData: true, subtree: true });
+    type($<HTMLTextAreaElement>(h.root, '#cv-editor'), `${CV}\n- Python`);
+    await flush();
+    expect(records).toHaveLength(0);
+    type($<HTMLTextAreaElement>(h.root, '#cv-editor'), '# Jane Doe');
+    await flush();
+    expect(records.length).toBeGreaterThan(0);
+    mo.disconnect();
+  });
+});

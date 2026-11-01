@@ -1,5 +1,15 @@
-import Anthropic from '@anthropic-ai/sdk';
+import type Anthropic from '@anthropic-ai/sdk';
 import { AiError, type ContentPart } from '../types';
+
+type Sdk = typeof import('@anthropic-ai/sdk').default;
+
+// The SDK is loaded on the first API call, outside the main bundle (it is only
+// needed once a key is set and a call is made).
+let sdkModule: Promise<Sdk> | undefined;
+function loadSdk(): Promise<Sdk> {
+  sdkModule ??= import('@anthropic-ai/sdk').then((m) => m.default);
+  return sdkModule;
+}
 
 // Cheapest model that is sufficient for structured JSON output. Haiku 4.5 is
 // listed in the SDK's model types and its pricing is known (USD 1 in / 5 out
@@ -40,9 +50,9 @@ function toBlocks(user: string | ContentPart[]): Anthropic.ContentBlockParam[] {
   });
 }
 
-function mapError(e: unknown): AiError {
+function mapError(e: unknown, SdkClass: Sdk | undefined): AiError {
   if (e instanceof AiError) return e;
-  if (e instanceof Anthropic.APIError && typeof e.status === 'number') {
+  if (SdkClass && e instanceof SdkClass.APIError && typeof e.status === 'number') {
     const msg = (e.message ?? '').toLowerCase();
     if (e.status === 401 || e.status === 403) return new AiError('invalid_key', e.message);
     if (e.status === 402) return new AiError('no_credit', e.message);
@@ -55,17 +65,20 @@ function mapError(e: unknown): AiError {
 
 export function createClient(apiKey: string): AiClient {
   // The key lives only in this closure (memory); it is never persisted.
-  const sdk = new Anthropic({
-    apiKey,
-    dangerouslyAllowBrowser: true,
-    maxRetries: 0,
-  });
+  let SdkClass: Sdk | undefined;
+  let sdk: Anthropic | undefined;
 
   async function complete(opts: CompleteOpts): Promise<string> {
     const system = opts.schemaName
       ? `${opts.system}\n\nRéponds uniquement par un JSON valide conforme au schéma "${opts.schemaName}", sans texte autour.`
       : opts.system;
     try {
+      SdkClass ??= await loadSdk();
+      sdk ??= new SdkClass({
+        apiKey,
+        dangerouslyAllowBrowser: true,
+        maxRetries: 0,
+      });
       const res = await sdk.messages.create({
         model: MODEL,
         max_tokens: opts.maxTokens,
@@ -78,7 +91,7 @@ export function createClient(apiKey: string): AiClient {
       if (!text.trim()) throw new AiError('bad_response', 'empty response');
       return text;
     } catch (e) {
-      throw mapError(e);
+      throw mapError(e, SdkClass);
     }
   }
 

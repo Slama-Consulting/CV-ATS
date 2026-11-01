@@ -14,7 +14,7 @@ export interface CvFileState {
   name: string;
   status: 'reading' | 'ok' | 'error';
   doc?: ExtractedDoc;
-  error?: 'too_long' | 'unsupported' | 'failed';
+  error?: 'too_long' | 'too_big' | 'unsupported' | 'failed';
   pages?: number;
 }
 

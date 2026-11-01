@@ -16,7 +16,9 @@ const WORST = 5;
 
 function gauge(labelKey: string, s: ScoreResult): HTMLElement {
   const label = t(labelKey);
-  const pct = Math.max(0, Math.min(100, Math.round(s.total)));
+  // Never render "NaN": a missing or non-finite total shows as 0.
+  const total = Number(s.total);
+  const pct = Number.isFinite(total) ? Math.max(0, Math.min(100, Math.round(total))) : 0;
   const tag = t(s.kind === 'partial' ? 'ui.results.partialTag' : 'ui.results.fullTag');
   return h(
     'div',

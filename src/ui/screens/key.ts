@@ -12,6 +12,8 @@ export interface KeyActions {
 
 export interface KeyPanel {
   el: HTMLElement;
+  /** The key field (the host form blocks implicit submission from it). */
+  input: HTMLInputElement;
   refresh(): void;
 }
 
@@ -77,5 +79,5 @@ export function renderKeyPanel(state: AppState, actions: KeyActions): KeyPanel {
     testBtn.disabled = s?.tone === 'busy';
   }
   refresh();
-  return { el, refresh };
+  return { el, input, refresh };
 }

@@ -99,3 +99,14 @@ describe('countPlaceholders', () => {
     expect(countPlaceholders('[link](https://x.y) and [brackets]')).toBe(0);
   });
 });
+
+describe('performance', () => {
+  it('renders a 30 000-character single line in under 1 s', () => {
+    const line = Array.from({ length: 3000 }, (_, i) => (i % 3 === 0 ? '**gras [À COMPLÉTER' : 'mot*_`[')).join(' ').slice(0, 30000);
+    expect(line.length).toBe(30000);
+    const t0 = performance.now();
+    const out = renderMarkdown(line);
+    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(out.textContent?.length).toBeGreaterThan(0);
+  });
+});

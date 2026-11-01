@@ -10,7 +10,7 @@ import { getLang, setLang, t } from '../i18n';
 import { runPipeline, type PipelineEvent } from '../pipeline/pipeline';
 import { AiError, type ExtractedDoc, type Lang, type Offer } from '../types';
 import { focusHeading, h } from './dom';
-import { currentCvText, formatEur, loadCvFile, resolveCvInput } from './cvInput';
+import { currentCvText, formatEur, loadCvFile, oversizeCv, resolveCvInput } from './cvInput';
 import { countPlaceholders, renderMarkdown } from './markdown';
 import { exportPdf } from './pdfExport';
 import { renderEditor } from './screens/editor';
@@ -72,7 +72,24 @@ const PROMPT_OVERHEAD_CHARS = 3000;
 const OUTPUT_TOKENS = 6 * 1500 + 1000 + 4000;
 const TITLE_MAX_CHARS = 80;
 const TITLE_MAX_WORDS = 8;
-const URL_ONLY = /^(https?:\/\/|www\.)\S+$/i;
+// A pasted link, with or without a scheme: "https://…", "www.…", or a bare domain
+// followed by a path or query ("indeed.fr/emploi/123"). A bare lowercase "name.tld"
+// only counts for job-site TLDs that are not also tech suffixes (no .js/.net/.io),
+// so tool names like "Node.js", "ASP.NET", "vb.net" or "socket.io" are not links.
+const URL_TOKEN = /^(?:https?:\/\/\S+|www\.\S+\.\S+|(?:[a-z0-9-]+\.)+(?!(?:js|ts|py|rb|io|sh|net|go|md)[/?#])[a-z]{2,}[/?#]\S*)$/i;
+const BARE_DOMAIN = /^(?:[a-z0-9-]+\.)+(?:com|fr|org|co|uk|de|be|ch|ca|eu|lu|ma|tn|dz|jobs|info)$/;
+const MAX_WORDS_WITH_LINK = 3;
+
+/** A link alone, or a link with at most three other words: not a posting text. */
+function isLinkPaste(text: string): boolean {
+  const tokens = text.split(/\s+/).filter(Boolean);
+  const isLink = (w: string) => {
+    const t = w.replace(/^[(<«"']+|[)>»"'.,;:!]+$/g, '');
+    return URL_TOKEN.test(t) || BARE_DOMAIN.test(t);
+  };
+  const links = tokens.filter(isLink).length;
+  return links > 0 && tokens.length - links <= MAX_WORDS_WITH_LINK;
+}
 
 function defaultDeps(): AppDeps {
   return {
@@ -297,13 +314,22 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
   }
 
   async function pickFile(file: File): Promise<void> {
+    state.formError = undefined;
+    const big = oversizeCv(file);
+    if (big) {
+      // Refused before any reading: no "reading" flash, nothing extracted.
+      state.cvFile = big;
+      refreshInput();
+      return;
+    }
     const entry: AppState['cvFile'] = { name: file.name, status: 'reading' };
     state.cvFile = entry;
-    state.formError = undefined;
     refreshInput();
     const loaded = await loadCvFile(file, deps.extractDocument);
     if (state.cvFile !== entry) return;
     state.cvFile = loaded;
+    // An error raised while the file was being read (launch too early) is stale now.
+    state.formError = undefined;
     refreshInput();
   }
 
@@ -338,7 +364,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
 
   function resolveOffer(): { offer: Offer; titleOnly: boolean } | { error: Msg & { field?: string } } {
     const text = state.offerText.trim();
-    if (URL_ONLY.test(text) || (!text && state.offerLink.trim())) {
+    if (isLinkPaste(text) || (!text && state.offerLink.trim())) {
       return { error: { key: 'ui.error.offerUrl', field: 'offer-text' } };
     }
     if (!text) return { error: { key: 'ui.error.noOffer', field: 'offer-text' } };
@@ -355,6 +381,8 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
   }
 
   function submit(): void {
+    // A second click (or Enter) after the first launch must not start a second paid run.
+    if (state.screen !== 'input') return;
     const cv = resolveCv();
     if ('error' in cv) return fail(cv.error);
     const offer = resolveOffer();
@@ -452,11 +480,19 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     return (text && detectLangConfident(text)) || getLang();
   }
 
+  // A file dropped outside a drop zone would make the browser open it and leave
+  // the page (losing the form). Drop zones handle their own events first.
+  const blockFileNavigation = (e: DragEvent) => e.preventDefault();
+  window.addEventListener('dragover', blockFileNavigation);
+  window.addEventListener('drop', blockFileNavigation);
+
   relabelShell();
   show('input', false);
 
   return {
     destroy() {
+      window.removeEventListener('dragover', blockFileNavigation);
+      window.removeEventListener('drop', blockFileNavigation);
       runToken++;
       view?.destroy?.();
       view = undefined;

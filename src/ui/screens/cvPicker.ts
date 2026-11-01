@@ -80,7 +80,10 @@ export function renderCvPicker(o: CvPickerOpts): CvPicker {
     const s = cvStatus(o.host.cvFile, o.hasKey());
     status.textContent = s.text;
     status.className = `file-status${s.tone ? ` file-status--${s.tone}` : ''}`;
-    removeBtn.hidden = !o.host.cvFile || o.host.cvFile.status === 'reading';
+    // While reading, the same button cancels the read (a late result is ignored).
+    removeBtn.hidden = !o.host.cvFile;
+    const label = t(o.host.cvFile?.status === 'reading' ? 'ui.cv.cancel' : 'ui.cv.remove');
+    if (removeBtn.textContent !== label) removeBtn.textContent = label;
   }
 
   return {

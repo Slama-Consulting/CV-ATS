@@ -21,7 +21,7 @@ import { MAX_MODEL_PAGES, ModelFileError, type ModelFileErrorKind } from '../../
 import { getLang, t } from '../../i18n';
 import { AiError, type Lang, type Offer } from '../../types';
 import type { AppContext } from '../app';
-import { currentCvText, formatEur, loadCvFile, resolveCvInput } from '../cvInput';
+import { currentCvText, formatEur, loadCvFile, oversizeCv, resolveCvInput } from '../cvInput';
 import { field, focusHeading, h } from '../dom';
 import { countPlaceholders, renderMarkdown } from '../markdown';
 import { applyModelStyle, styleVars } from '../modelStyle';
@@ -306,14 +306,21 @@ export function mountModelCv(root: HTMLElement, ctx: AppContext, deps?: Partial<
   }
 
   async function pickCv(file: File): Promise<void> {
-    const entry: CvFileState = { name: file.name, status: 'reading' };
-    state.cvFile = entry;
     state.error = undefined;
     invalidateConfirm();
+    const big = oversizeCv(file);
+    if (big) {
+      state.cvFile = big;
+      refresh();
+      return;
+    }
+    const entry: CvFileState = { name: file.name, status: 'reading' };
+    state.cvFile = entry;
     refresh();
     const loaded = await loadCvFile(file, (f) => ctx.extractDocument(f));
     if (state.cvFile !== entry) return;
     state.cvFile = loaded;
+    state.error = undefined;
     state.listener?.();
   }
 

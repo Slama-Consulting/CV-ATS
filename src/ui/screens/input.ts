@@ -150,6 +150,13 @@ export function renderInput(state: AppState, actions: InputActions): InputView {
     e.preventDefault();
     actions.submit();
   });
+  // Enter in a single-line field would submit the form implicitly and start a
+  // paid run: only the Launch button (or Enter on it) may launch.
+  for (const input of [offerLink, keyPanel.input]) {
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) e.preventDefault();
+    });
+  }
 
   const panelAnalyze = h(
     'div',
@@ -185,9 +192,12 @@ export function renderInput(state: AppState, actions: InputActions): InputView {
   function refresh(): void {
     picker.refresh();
     outLang.value = state.outLang;
-    cost.textContent = actions.costLine();
+    // aria-live: rewrite only on change, or screen readers re-announce it on every keystroke.
+    const costText = actions.costLine();
+    if (cost.textContent !== costText) cost.textContent = costText;
     const err = state.formError;
-    formError.textContent = err ? t(err.key, err.vars) : '';
+    const errText = err ? t(err.key, err.vars) : '';
+    if (formError.textContent !== errText) formError.textContent = errText;
     launch.textContent = t(state.key.trim() ? 'ui.launch.full' : 'ui.launch.partial');
     keyPanel.refresh();
   }

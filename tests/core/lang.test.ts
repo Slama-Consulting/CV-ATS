@@ -50,3 +50,10 @@ describe('detectLang', () => {
     expect(detectLang('Le poste est base a Paris et vous serez dans une equipe de dix personnes avec des clients')).toBe('fr');
   });
 });
+
+describe('typographic elisions', () => {
+  it('counts l’, d’, qu’ with a curly apostrophe as French', () => {
+    expect(detectLangConfident('l’équipe d’Acme qu’on aime')).toBe('fr');
+    expect(detectLangConfident("l'équipe d'Acme qu'on aime")).toBe('fr');
+  });
+});

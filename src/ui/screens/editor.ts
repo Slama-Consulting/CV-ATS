@@ -33,7 +33,9 @@ export function renderEditor(text: string, actions: EditorActions): ScreenView {
 
   function update(): void {
     const n = countPlaceholders(source.value);
-    count.textContent = t('ui.editor.todo', { n });
+    // aria-live: rewrite only when the count changes, not on every keystroke.
+    const label = t('ui.editor.todo', { n });
+    if (count.textContent !== label) count.textContent = label;
     count.classList.toggle('is-clear', n === 0);
     preview.replaceChildren(renderMarkdown(source.value));
   }

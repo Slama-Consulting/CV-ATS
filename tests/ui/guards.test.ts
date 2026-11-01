@@ -63,3 +63,25 @@ describe('src/ui static guards', () => {
     }
   });
 });
+
+describe('index.html Content-Security-Policy', () => {
+  const html = readFileSync(resolve(__dirname, '../../index.html'), 'utf8');
+  const csp = /<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"/i.exec(html)?.[1] ?? '';
+
+  it('declares a CSP meta with the required directives', () => {
+    for (const d of [
+      "default-src 'self'",
+      "script-src 'self'",
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob:",
+      'connect-src https://api.anthropic.com',
+      "object-src 'none'",
+      "base-uri 'none'",
+      "form-action 'none'",
+    ]) {
+      expect(csp).toContain(d);
+    }
+    expect(csp).not.toMatch(/unsafe-eval/);
+    expect(csp).not.toMatch(/script-src[^;]*unsafe-inline/);
+  });
+});

@@ -1,7 +1,9 @@
 import type { Lang } from '../types';
 
-// Function words only: they carry the language, not the topic. Words shared by
-// both languages ("a", "on", "est"…) are left out so they cannot tip the vote.
+// Function words only: they carry the language, not the topic. Words that are
+// function words in both languages ("a", "on", "an"…) are left out so they
+// cannot tip the vote. "est" is kept: it is a French verb form, and the English
+// word "est" does not exist outside abbreviations.
 const FR = new Set([
   'le', 'la', 'les', 'un', 'une', 'des', 'du', 'de', 'et', 'ou', 'est', 'sont', 'dans',
   'pour', 'avec', 'sur', 'par', 'nous', 'vous', 'il', 'elle', 'ils', 'elles', 'je', 'au',
@@ -28,7 +30,8 @@ export function detectLang(text: string): Lang {
 
 /** Like detectLang, but `undefined` when the text carries no clear signal. */
 export function detectLangConfident(text: string): Lang | undefined {
-  const words = text.toLowerCase().match(/[a-zàâäçéèêëîïôöùûüÿœæ']+/g) ?? [];
+  // Typographic apostrophes (l’équipe) count like straight ones (l'équipe).
+  const words = text.toLowerCase().replace(/[’ʼ‘]/g, "'").match(/[a-zàâäçéèêëîïôöùûüÿœæ']+/g) ?? [];
   let fr = 0;
   let en = 0;
   for (const raw of words) {
