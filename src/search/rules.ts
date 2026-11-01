@@ -45,8 +45,9 @@ export function scoreListing(l: Listing, cvText: string, p: SearchProfile): Rule
   const salaried =
     p.contract === 'freelance' && (l.rate?.unit === 'year' || l.contract === 'cdi' || l.contract === 'cdd');
   let rate = 3;
-  if (salaried) {
-    cap = 'salaried';
+  if (salaried || l.rate?.unit === 'year') {
+    // A yearly figure is never compared to the daily floor.
+    if (salaried) cap = 'salaried';
   } else {
     const r = l.rate;
     const lo = r?.min ?? r?.max;
@@ -70,11 +71,12 @@ export function scoreListing(l: Listing, cvText: string, p: SearchProfile): Rule
       cap === 'salaried' ? 'search.reason.capSalaried' : cap === 'no_remote' ? 'search.reason.capNoRemote' : 'search.reason.capRateBelowFloor',
     );
   }
-  const score = Math.round(raw * 10) / 10;
+  const score = Math.round((raw + 1e-9) * 10) / 10;
   return { score, decision: decide(score), parts: { fit, remote, rate }, cap, reasons: [...new Set(reasons)] };
 }
 
-const TRACKING = /^(utm_|fbclid$|gclid$|mc_|ref$|refid$|source$|trk|tracking)/i;
+// Only unambiguous tracking params: ref/source/id-like params can identify the job on some boards.
+const TRACKING = /^(utm_|fbclid$|gclid$|mc_cid$|mc_eid$)/i;
 
 function urlKey(url?: string): string | undefined {
   if (!url) return undefined;

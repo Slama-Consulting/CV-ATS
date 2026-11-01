@@ -1,9 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const cov = vi.hoisted(() => ({ value: 0.5 }));
-vi.mock('../../src/core/keywords', () => ({
-  compareKeywords: () => ({ coverage: cov.value }),
-}));
+const real = vi.hoisted(() => ({ on: false }));
+vi.mock('../../src/core/keywords', async (orig) => {
+  const actual = await orig<typeof import('../../src/core/keywords')>();
+  return {
+    ...actual,
+    compareKeywords: (...a: Parameters<typeof actual.compareKeywords>) =>
+      real.on ? actual.compareKeywords(...a) : ({ coverage: cov.value } as ReturnType<typeof actual.compareKeywords>),
+  };
+});
 
 import { dedupe, remoteTier, scoreListing } from '../../src/search/rules';
 import { defaultProfile } from '../../src/search/profile';
@@ -25,6 +31,7 @@ function L(over: Partial<Listing> = {}): Listing {
 
 beforeEach(() => {
   cov.value = 0.5;
+  real.on = false;
 });
 
 describe('remoteTier', () => {
@@ -45,13 +52,14 @@ describe('scoreListing', () => {
   it('caps a rate below the floor', () => {
     const r = scoreListing(L({ rate: { max: 350, unit: 'day', currency: 'EUR' } }), 'cv', p);
     expect(r.cap).toBe('rate_below_floor');
-    expect(r.score).toBeLessThanOrEqual(2.4);
+    expect(r.score).toBe(2.4);
   });
 
   it('caps an annual salary for a freelance profile', () => {
     const r = scoreListing(L({ rate: { min: 45000, max: 55000, unit: 'year', currency: 'EUR' } }), 'cv', p);
     expect(r.cap).toBe('salaried');
     expect(r.decision).toBe('pass');
+    expect(r.score).toBe(2.4);
     expect(r.parts.rate).toBe(3);
   });
 
@@ -87,9 +95,8 @@ describe('scoreListing', () => {
       'cv',
       p,
     );
-    expect(r.score).toBeGreaterThanOrEqual(3.8);
-    expect(r.score).toBeLessThanOrEqual(4.2);
-    expect(['apply', 'consider']).toContain(r.decision);
+    expect(r.score).toBe(4.0);
+    expect(r.decision).toBe('apply');
     expect(r.cap).toBeUndefined();
   });
 
@@ -106,7 +113,67 @@ describe('scoreListing', () => {
   });
 });
 
+describe('scoreListing edge cases', () => {
+  const p = { ...defaultProfile(), minDailyRate: 400 };
+
+  it('rounds 3.95 up to 4.0 with the default weights', () => {
+    cov.value = 0.59375; // fit 3.375
+    const r = scoreListing(
+      L({ remote: 'partial', onSiteDaysPerWeek: 2, rate: { min: 480, unit: 'day', currency: 'EUR' } }),
+      'cv',
+      p,
+    );
+    expect(r.score).toBe(4.0);
+    expect(r.decision).toBe('apply');
+  });
+
+  it('never compares a yearly rate to the daily floor, even for contract any', () => {
+    const r = scoreListing(
+      L({ contract: 'cdi', rate: { min: 50000, unit: 'year', currency: 'EUR' } }),
+      'cv',
+      { ...p, contract: 'any' },
+    );
+    expect(r.parts.rate).toBe(3);
+    expect(r.cap).toBeUndefined();
+  });
+
+  it('rate below floor wins over no_remote', () => {
+    const r = scoreListing(L({ remote: 'none', rate: { max: 300, unit: 'day', currency: 'EUR' } }), 'cv', p);
+    expect(r.cap).toBe('rate_below_floor');
+    expect(r.score).toBe(1.8); // already under the cap: 0.4*3 + 0.4*1 + 0.2*1
+  });
+
+  it('days3 tier', () => {
+    expect(remoteTier(L({ remote: 'partial', onSiteDaysPerWeek: 3 }))).toBe('days3');
+    const r = scoreListing(L({ remote: 'partial', onSiteDaysPerWeek: 3 }), 'cv', p);
+    expect(r.parts.remote).toBe(p.remoteScale.days3);
+  });
+
+  it('smoke test with the real keywords module', () => {
+    real.on = true;
+    const r = scoreListing(
+      L({ description: 'Android developer Kotlin Jetpack Compose Gradle needed.', lang: 'en' }),
+      'Android developer with Kotlin and Gradle experience.',
+      p,
+    );
+    expect(Number.isFinite(r.score)).toBe(true);
+    expect(r.score).toBeGreaterThanOrEqual(1);
+    expect(r.score).toBeLessThanOrEqual(5);
+  });
+});
+
 describe('dedupe', () => {
+  it('strips only tracking params and keeps id-like ones', () => {
+    const out = dedupe([
+      L({ id: '1', title: 'A', company: 'A1', url: 'https://x.com/jobs?id=42&utm_medium=a&utm_campaign=b&fbclid=z' }),
+      L({ id: '2', title: 'B', company: 'B1', url: 'https://x.com/jobs?id=42' }),
+      L({ id: '3', title: 'C', company: 'C1', url: 'https://x.com/jobs?id=43' }),
+      L({ id: '4', title: 'D', company: 'D1', url: 'https://x.com/jobs?ref=7' }),
+      L({ id: '5', title: 'E', company: 'E1', url: 'https://x.com/jobs?ref=8' }),
+    ]);
+    expect(out.map((x) => x.id)).toEqual(['1', '3', '4', '5']);
+  });
+
   it('merges same url ignoring tracking params, keeps the longest description', () => {
     const out = dedupe([
       L({ id: '1', url: 'https://x.com/job/1?utm_source=x', description: 'short' }),
