@@ -74,7 +74,7 @@ describe('index.html Content-Security-Policy', () => {
       "script-src 'self'",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob:",
-      'connect-src https://api.anthropic.com',
+      "connect-src 'self' https://api.anthropic.com",
       "object-src 'none'",
       "base-uri 'none'",
       "form-action 'none'",

@@ -3,17 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <!--
-      CSP: no inline or third-party scripts; the only network peer is the Anthropic API.
+      CSP: no inline or third-party scripts. The only network peers are the Anthropic API and this
+      page's own origin ('self'): the local search engine serves the site and answers /ping and
+      /search on that same origin, and the hosted static site simply has nothing there (404).
       'unsafe-inline' is limited to styles: GSAP animates through style attributes and the
       results gauges set their width inline. img-src allows data:/blob: for the model-CV page
       images rendered from PDFs. The pdf.js worker is a same-origin file, so worker-src falls
       back to script-src 'self'. pdf.js's main-thread fallback with JPX/JBIG2 images would
-      need 'wasm-unsafe-eval'; worker text extraction does not, so it is not granted. In `vite` dev only, vite.config.ts adds ws: to connect-src
-      for hot reload; the built site ships this policy unchanged.
+      need 'wasm-unsafe-eval'; worker text extraction does not, so it is not granted. In `vite` dev only, vite.config.ts adds ws: wss: to
+      connect-src for hot reload; the built site ships this policy unchanged.
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src https://api.anthropic.com; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://api.anthropic.com; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />

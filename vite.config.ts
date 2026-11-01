@@ -1,16 +1,16 @@
 import { defineConfig, type Plugin } from 'vitest/config';
 
 /**
- * Dev server only: the CSP in index.html allows connect-src to the Anthropic API
- * alone, which would block Vite's hot-reload websocket. `vite build` never runs
+ * Dev server only: the CSP in index.html allows connect-src to 'self' and the
+ * Anthropic API only, which would block Vite's hot-reload websocket. `vite build` never runs
  * this plugin, so the built site ships the strict policy unchanged.
  */
-function devCspForHmr(): Plugin {
+export function devCspForHmr(): Plugin {
   return {
     name: 'dev-csp-hmr',
     apply: 'serve',
     transformIndexHtml(html) {
-      return html.replace('connect-src https://api.anthropic.com', 'connect-src https://api.anthropic.com ws: wss:');
+      return html.replace("connect-src 'self' https://api.anthropic.com", "connect-src 'self' https://api.anthropic.com ws: wss:");
     },
   };
 }
