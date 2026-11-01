@@ -2,7 +2,7 @@
 // No DOM here; the renderer (src/ui/screens/scene.ts) diffs successive states.
 import { t } from '../i18n';
 import { ROOM_ORDER, type PipelineEvent } from '../pipeline/pipeline';
-import type { AiErrorKind, RoomId } from '../types';
+import { AI_ERROR_KINDS, type AiErrorKind, type RoomId } from '../types';
 
 // Single source of truth: the pipeline's order (ruling R8).
 export { ROOM_ORDER };
@@ -91,7 +91,7 @@ export function reduce(prev: SceneState, e: PipelineEvent): SceneState {
   }
 }
 
-const ERROR_KINDS: readonly string[] = ['invalid_key', 'no_credit', 'rate_limit', 'network', 'bad_response'];
+const ERROR_KINDS: readonly string[] = AI_ERROR_KINDS;
 
 /** Short label of an error kind; unknown kinds fall back to the generic one. */
 export function errorLabel(kind: string | undefined): string {

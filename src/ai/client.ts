@@ -41,7 +41,22 @@ export interface CompleteOpts {
   user: string | ContentPart[];
   schemaName?: string;
   maxTokens: number;
+  /** Aborts the request (Cancel / Start over). */
+  signal?: AbortSignal;
 }
+
+/** Network policy, injectable for tests. */
+export interface ClientOptions {
+  /** SDK retries on 408/409/429/5xx and connection errors (SDK default policy). */
+  maxRetries?: number;
+  /** Base request timeout in ms; long replies get more (see requestTimeout). */
+  timeoutMs?: number;
+}
+
+export const DEFAULT_TIMEOUT_MS = 90_000;
+export const DEFAULT_MAX_RETRIES = 2;
+/** A long Markdown rewrite (up to 16 000 tokens) needs more than the base timeout. */
+const MS_PER_OUTPUT_TOKEN = 10;
 
 export interface AiClient {
   complete(opts: CompleteOpts): Promise<string>;
@@ -66,19 +81,30 @@ function toBlocks(user: string | ContentPart[]): Anthropic.ContentBlockParam[] {
 
 function mapError(e: unknown, SdkClass: Sdk | undefined): AiError {
   if (e instanceof AiError) return e;
+  if (SdkClass?.APIConnectionTimeoutError && e instanceof SdkClass.APIConnectionTimeoutError) {
+    return new AiError('timeout', e.message);
+  }
+  if (SdkClass?.APIUserAbortError && e instanceof SdkClass.APIUserAbortError) {
+    return new AiError('network', 'aborted');
+  }
   if (SdkClass && e instanceof SdkClass.APIError && typeof e.status === 'number') {
     const msg = (e.message ?? '').toLowerCase();
     if (e.status === 401 || e.status === 403) return new AiError('invalid_key', e.message);
     if (e.status === 402) return new AiError('no_credit', e.message);
     if (e.status === 400 && msg.includes('credit')) return new AiError('no_credit', e.message);
+    if (e.status === 408) return new AiError('timeout', e.message);
     if (e.status === 429) return new AiError('rate_limit', e.message);
+    // 500-599, 529 "overloaded" included: already retried by the SDK.
+    if (e.status >= 500 && e.status <= 599) return new AiError('overloaded', e.message);
     return new AiError('bad_response', e.message);
   }
   return new AiError('network', e instanceof Error ? e.message : String(e));
 }
 
-/** `importer` is injectable for tests; the default loads the bundled SDK chunk. */
-export function createClient(apiKey: string, importer: SdkImporter = importSdk): AiClient {
+/** `importer` and `options` are injectable for tests; the default loads the bundled SDK chunk. */
+export function createClient(apiKey: string, importer: SdkImporter = importSdk, options: ClientOptions = {}): AiClient {
+  const timeout = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
   // The key lives only in this closure (memory); it is never persisted.
   let SdkClass: Sdk | undefined;
   let sdk: Anthropic | undefined;
@@ -92,14 +118,20 @@ export function createClient(apiKey: string, importer: SdkImporter = importSdk):
       sdk ??= new SdkClass({
         apiKey,
         dangerouslyAllowBrowser: true,
-        maxRetries: 0,
+        maxRetries,
+        timeout,
       });
-      const res = await sdk.messages.create({
-        model: MODEL,
-        max_tokens: opts.maxTokens,
-        system,
-        messages: [{ role: 'user', content: toBlocks(opts.user) }],
-      });
+      const res = await sdk.messages.create(
+        {
+          model: MODEL,
+          max_tokens: opts.maxTokens,
+          system,
+          messages: [{ role: 'user', content: toBlocks(opts.user) }],
+        },
+        { signal: opts.signal, timeout: Math.max(timeout, opts.maxTokens * MS_PER_OUTPUT_TOKEN) },
+      );
+      // A reply cut at max_tokens is never passed off as complete (Markdown would lose its end).
+      if (res.stop_reason === 'max_tokens') throw new AiError('truncated', 'max_tokens reached');
       const text = res.content
         .map((b) => (b.type === 'text' ? b.text : ''))
         .join('');
@@ -113,7 +145,12 @@ export function createClient(apiKey: string, importer: SdkImporter = importSdk):
   return {
     complete,
     async probe() {
-      await complete({ system: 'Réponds "ok".', user: 'ping', maxTokens: 8 });
+      try {
+        await complete({ system: 'Réponds "ok".', user: 'ping', maxTokens: 8 });
+      } catch (e) {
+        // A verbose "ok" cut at 8 tokens still proves the key works.
+        if (!(e instanceof AiError && e.kind === 'truncated')) throw e;
+      }
     },
     estimateCostEur(inputChars, outputTokens) {
       const inTok = inputChars / CHARS_PER_TOKEN;

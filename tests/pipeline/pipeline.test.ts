@@ -515,3 +515,26 @@ describe('C-1: the after score never rewards an invented skill', () => {
     expect(fin.score.parts.keywords).toBeLessThanOrEqual(fin.before.parts.keywords);
   });
 });
+
+describe('I-1: a rewrite truncated twice falls back like other writer failures', () => {
+  it("writer room_error 'truncated', then finished with cv '' and score = before", async () => {
+    const base = fake().client;
+    let rewrites = 0;
+    const client: AiClient = {
+      ...base,
+      async complete(c) {
+        if (c.schemaName) return base.complete(c);
+        rewrites += 1;
+        throw new AiError('truncated');
+      },
+    };
+    const { events } = await run(client);
+    const err = events.find((e) => e.type === 'room_error' && e.room === 'writer') as Err;
+    expect(err.error.kind).toBe('truncated');
+    expect(rewrites).toBe(2);
+    const fin = events.at(-1) as Fin;
+    expect(fin.cv).toBe('');
+    expect(fin.score).toEqual(fin.before);
+    expect(tFor('fr', `scene.error.${err.error.kind}`)).toMatch(/coupée/);
+  });
+});

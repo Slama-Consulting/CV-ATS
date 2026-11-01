@@ -5,8 +5,8 @@
 // CSS variables. The CV itself is rewritten as Markdown from the user's facts
 // only, then checked by the same "no invention" guard as the rewriter.
 import { CHARS_PER_TOKEN, type AiClient } from './client';
-import { parseJsonObject, stripFences } from './json';
-import { SKILL_RULE_EN, SKILL_RULE_FR, guardRewrite, offerText } from './rewriter';
+import { parseJsonObject } from './json';
+import { SKILL_RULE_EN, SKILL_RULE_FR, guardRewrite, markdownAsk, offerText, rewriteBudget, truncationRetryBudget } from './rewriter';
 import { MAX_CV_CHARS, capAtLine, fenceUntrusted } from './untrusted';
 import { safePalette, saturationLightness } from '../core/color';
 export { DEFAULT_PALETTE, safePalette } from '../core/color';
@@ -41,7 +41,6 @@ export const MAX_MODEL_IMAGES = 2;
 /** Safe per-page estimate for a model page image (≈ 1 200 px long edge). */
 export const IMAGE_TOKENS_PER_PAGE = 1600;
 const IMAGE_URL = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
-const RESTRUCTURE_MAX_TOKENS = 4000;
 const ANALYZE_MAX_TOKENS = 700;
 const PROMPT_CHARS = 2500;
 
@@ -186,10 +185,8 @@ export async function restructureCv(
   ]
     .filter(Boolean)
     .join('\n\n');
-  const system = restructureSystem(outLang);
-  // No schemaName: the reply is Markdown, not JSON.
-  const ask = async (user: string): Promise<string> =>
-    stripFences(await client.complete({ system, user, maxTokens: RESTRUCTURE_MAX_TOKENS }));
+  // No schemaName: the reply is Markdown, not JSON. Truncation: one bigger retry (I-1).
+  const ask = markdownAsk(client, restructureSystem(outLang), cvText.length);
 
   const target = offer && (offer.text.trim() || offer.title?.trim()) ? offer : undefined;
   return guardRewrite({
@@ -223,7 +220,7 @@ export function atsReadabilityWarning(style: ModelStyle, lang: Lang): string | n
 
 /**
  * Upper estimate in euros: one vision call when model images are sent, then the
- * restructure call and its possible retry (the no-invention check).
+ * restructure call and its possible retries (the no-invention check, truncation).
  */
 export function estimateModelCostEur(
   client: AiClient,
@@ -235,8 +232,11 @@ export function estimateModelCostEur(
     inChars += PROMPT_CHARS + p.images * IMAGE_TOKENS_PER_PAGE * CHARS_PER_TOKEN;
     outTokens += ANALYZE_MAX_TOKENS;
   }
+  // Two passes (the no-invention retry), each possibly re-sent once with a 1.5x
+  // budget after a truncated reply (I-1): an upper bound, shown as "au plus".
+  const budget = rewriteBudget(Math.min(p.cvChars, MAX_CV_CHARS));
   const pass = p.cvChars + p.offerChars + PROMPT_CHARS + 1000;
-  inChars += 2 * pass + 2000;
-  outTokens += 2 * RESTRUCTURE_MAX_TOKENS;
+  inChars += 2 * 2 * pass + 2000;
+  outTokens += 2 * (budget + truncationRetryBudget(budget));
   return client.estimateCostEur(inChars, outTokens);
 }

@@ -184,3 +184,72 @@ describe('lazy SDK import', () => {
     expect(importer).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('truncation, overload, timeout, retries and abort (I-1, I-2)', () => {
+  type Sdk = typeof import('@anthropic-ai/sdk').default;
+
+  function message(stop: string) {
+    return {
+      id: 'msg_1', type: 'message', role: 'assistant', model: 'm',
+      content: [{ type: 'text', text: 'partial' }],
+      stop_reason: stop, stop_sequence: null,
+      usage: { input_tokens: 1, output_tokens: 1 },
+    };
+  }
+
+  /** A fake SDK class recording the constructor options and each request's options. */
+  async function fakeSdk(create: (body: unknown, opts: unknown) => Promise<unknown>) {
+    const Real = (await import('@anthropic-ai/sdk')).default;
+    const seen: { ctor?: Record<string, unknown>; requests: Array<Record<string, unknown>> } = { requests: [] };
+    class Fake {
+      static APIError = Real.APIError;
+      static APIConnectionTimeoutError = Real.APIConnectionTimeoutError;
+      static APIUserAbortError = Real.APIUserAbortError;
+      messages = {
+        create: (body: unknown, opts: Record<string, unknown>) => {
+          seen.requests.push(opts ?? {});
+          return create(body, opts);
+        },
+      };
+      constructor(o: Record<string, unknown>) {
+        seen.ctor = o;
+      }
+    }
+    return { importer: async () => Fake as unknown as Sdk, seen, Real };
+  }
+
+  it("stop_reason 'max_tokens' -> truncated", async () => {
+    mockFetch(() => new Response(JSON.stringify(message('max_tokens')), { status: 200, headers: { 'content-type': 'application/json' } }));
+    expect(await kindOf(createClient('k').complete({ system: 's', user: 'u', maxTokens: 5 }))).toBe('truncated');
+  });
+
+  it('5xx and 529 -> overloaded, after the SDK retries (2 retries)', async () => {
+    const f = vi.fn(async () =>
+      new Response(JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }), {
+        status: 529,
+        headers: { 'content-type': 'application/json', 'retry-after-ms': '1' },
+      }),
+    );
+    vi.stubGlobal('fetch', f);
+    expect(await kindOf(createClient('k').probe())).toBe('overloaded');
+    expect(f).toHaveBeenCalledTimes(3);
+    mockFetch(() => errorResponse(500, 'internal'));
+    expect(await kindOf(createClient('k', undefined, { maxRetries: 0 }).probe())).toBe('overloaded');
+  });
+
+  it('a request timeout -> timeout', async () => {
+    const { importer, Real } = await fakeSdk(async () => {
+      throw new Real.APIConnectionTimeoutError();
+    });
+    expect(await kindOf(createClient('k', importer).probe())).toBe('timeout');
+  });
+
+  it('configures a ~90 s timeout and 2 SDK retries, and forwards the abort signal', async () => {
+    const { importer, seen } = await fakeSdk(async () => message('end_turn'));
+    const ctl = new AbortController();
+    await createClient('k', importer).complete({ system: 's', user: 'u', maxTokens: 10, signal: ctl.signal });
+    expect(seen.ctor).toMatchObject({ maxRetries: 2, timeout: 90_000 });
+    expect(seen.requests[0].signal).toBe(ctl.signal);
+    expect(seen.requests[0].timeout).toBeGreaterThanOrEqual(90_000);
+  });
+});

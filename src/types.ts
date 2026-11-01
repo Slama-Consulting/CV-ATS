@@ -37,12 +37,22 @@ export interface RoomResult {
   raw?: unknown;
 }
 
-export type AiErrorKind =
-  | 'invalid_key'
-  | 'no_credit'
-  | 'rate_limit'
-  | 'network'
-  | 'bad_response';
+/** Every AI error kind; each one has a label in `scene.error.*` and `ui.key.error.*` (fr and en). */
+export const AI_ERROR_KINDS = [
+  'invalid_key',
+  'no_credit',
+  'rate_limit',
+  'network',
+  'bad_response',
+  /** The reply hit max_tokens (stop_reason "max_tokens"). */
+  'truncated',
+  /** HTTP 5xx / 529 after the SDK retries. */
+  'overloaded',
+  /** The request timed out. */
+  'timeout',
+] as const;
+
+export type AiErrorKind = (typeof AI_ERROR_KINDS)[number];
 
 export class AiError extends Error {
   kind: AiErrorKind;

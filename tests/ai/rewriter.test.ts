@@ -216,3 +216,47 @@ describe('C-1: missing offer skills are asked, never invented', () => {
     expect(qs).toEqual([{ id: 'q1', question: q }]);
   });
 });
+
+describe('I-1: long CVs are never silently truncated', () => {
+  const doc = (n: number): ExtractedDoc => ({ text: 'Chef de projet chez Acme Industries.\n'.repeat(Math.ceil(n / 37)).slice(0, n), pages: 1, hasText: true });
+
+  function budgeted(script: Array<'truncate' | string>) {
+    const calls: CompleteOpts[] = [];
+    let i = 0;
+    const client: AiClient = {
+      async complete(o) {
+        calls.push(o);
+        const r = script[Math.min(i++, script.length - 1)];
+        if (r === 'truncate') throw new AiError('truncated');
+        return r;
+      },
+      async probe() {},
+      estimateCostEur: () => 0,
+    };
+    return { client, calls };
+  }
+
+  it('sizes max_tokens from the CV length', async () => {
+    const short = budgeted(['Chef de projet.']);
+    await rewriteCv(short.client, doc(1500), offer, findings, {}, 'fr');
+    const long = budgeted(['Chef de projet.']);
+    await rewriteCv(long.client, doc(15000), offer, findings, {}, 'fr');
+    expect(short.calls[0].maxTokens).toBe(4000);
+    expect(long.calls[0].maxTokens).toBeGreaterThan(short.calls[0].maxTokens);
+    expect(long.calls[0].maxTokens).toBeLessThanOrEqual(16000);
+  });
+
+  it('truncated once: one retry with a 1.5x budget succeeds', async () => {
+    const { client, calls } = budgeted(['truncate', 'Chef de projet.']);
+    const out = await rewriteCv(client, doc(1500), offer, findings, {}, 'fr');
+    expect(out).toBe('Chef de projet.');
+    expect(calls).toHaveLength(2);
+    expect(calls[1].maxTokens).toBe(6000);
+  });
+
+  it('truncated twice: the writer fails with truncated', async () => {
+    const { client, calls } = budgeted(['truncate', 'truncate', 'never']);
+    await expect(rewriteCv(client, doc(1500), offer, findings, {}, 'fr')).rejects.toMatchObject({ kind: 'truncated' });
+    expect(calls).toHaveLength(2);
+  });
+});

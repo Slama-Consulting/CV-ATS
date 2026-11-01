@@ -14,6 +14,37 @@ const MAX_LISTED_INVENTIONS = 30;
 const MAX_MISSING_KEYWORDS = 30;
 const MAX_ASKED_SKILLS = 5;
 
+export const MIN_REWRITE_TOKENS = 4000;
+export const MAX_REWRITE_TOKENS = 16000;
+const TRUNCATION_RETRY_FACTOR = 1.5;
+
+/** max_tokens of a Markdown rewrite, sized from the CV length (final review I-1). */
+export function rewriteBudget(cvChars: number): number {
+  return Math.min(MAX_REWRITE_TOKENS, Math.max(MIN_REWRITE_TOKENS, Math.ceil(Math.ceil(cvChars / 2) * 1.5)));
+}
+
+/** The budget of the one retry after a truncated reply (same cap). */
+export function truncationRetryBudget(budget: number): number {
+  return Math.min(MAX_REWRITE_TOKENS, Math.ceil(budget * TRUNCATION_RETRY_FACTOR));
+}
+
+/**
+ * A Markdown call (no schemaName: the reply is Markdown, not JSON). A reply cut at
+ * max_tokens is retried ONCE with a 1.5x budget; a second cut fails with 'truncated'.
+ */
+export function markdownAsk(client: AiClient, system: string, cvChars: number): (user: string) => Promise<string> {
+  return async (user) => {
+    const budget = rewriteBudget(cvChars);
+    try {
+      return stripFences(await client.complete({ system, user, maxTokens: budget }));
+    } catch (e) {
+      const bigger = truncationRetryBudget(budget);
+      if (!(e instanceof AiError && e.kind === 'truncated') || bigger <= budget) throw e;
+      return stripFences(await client.complete({ system, user, maxTokens: bigger }));
+    }
+  };
+}
+
 export function offerText(offer: Offer): string {
   return capAtLine(`${offer.title ? `${offer.title}\n` : ''}${offer.text}`, MAX_OFFER_CHARS);
 }
@@ -166,11 +197,9 @@ export async function rewriteCv(
     fenceUntrusted('missing_keywords', missingText(missingKeywordLabels(offer, cvText, answers))),
     fenceUntrusted('answers', answersText(answers, questions, outLang)),
   ].join('\n\n');
-  const system = rewriteSystem(outLang);
   // No schemaName: the reply is Markdown, not JSON (schemaName makes the
   // client append a "reply with JSON" instruction to the system prompt).
-  const ask = async (user: string): Promise<string> =>
-    stripFences(await client.complete({ system, user, maxTokens: 4000 }));
+  const ask = markdownAsk(client, rewriteSystem(outLang), cvText.length);
 
   return guardRewrite({
     ask,
