@@ -274,3 +274,18 @@ describe('estimateModelCostEur', () => {
     expect(text).toBeGreaterThan(0);
   });
 });
+
+describe('restructureCv: no unsupported offer skill (C-1)', () => {
+  it('redacts offer skills absent from the CV after one retry', async () => {
+    const invented = '# Jane Doe\n## Compétences\n- Python, Kubernetes, Power BI';
+    const c = fakeClient([invented, invented]);
+    const offer = { text: 'Développeur Python. Kubernetes et Power BI exigés. Rejoignez notre équipe produit.', lang: 'fr' as const };
+    const out = await restructureCv(c, CV, SOBER, offer, 'fr');
+    expect(c.calls).toHaveLength(2);
+    expect(c.calls[1].user as string).toContain('Kubernetes');
+    expect(out.replace(/\[À COMPLÉTER[^\]]*\]/g, '')).not.toMatch(/kubernetes|power bi/i);
+    expect(out).toContain('[À COMPLÉTER : Kubernetes ?]');
+    expect(out).toContain('Python');
+    expect(c.calls[0].system).toMatch(/compétence, outil, technologie/);
+  });
+});

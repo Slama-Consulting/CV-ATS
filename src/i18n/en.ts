@@ -38,6 +38,8 @@ export const en: Record<string, string> = {
 
   // --- Rédacteur ---
   'writer.placeholder': 'TO COMPLETE: value to confirm',
+  'writer.skillPlaceholder': 'TO COMPLETE: {label}?',
+  'writer.askSkills': 'Do you have experience with {list}? If so, where and how?',
 
   // --- Animated scene ---
   'scene.label': 'Hiring floor: animated view of your CV review',

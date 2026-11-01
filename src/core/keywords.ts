@@ -189,6 +189,8 @@ interface Concept {
   wrongCase?: boolean;
   /** first token of the concept */
   tok: Tok;
+  /** end offset (exclusive) of the concept's last token in the text */
+  end: number;
 }
 
 /** True when the token at `index` starts a sentence, a line or a list item. */
@@ -277,6 +279,7 @@ function concepts(text: string): Concept[] {
         weak: lexicon && !usedAsSkill(hit, toks[i], surface),
         wrongCase: lexicon && hit.exact !== undefined && surface !== hit.exact,
         tok: toks[i],
+        end: last.index + last.surface.length,
       });
       i += hit.tokens.length;
     } else {
@@ -286,6 +289,7 @@ function concepts(text: string): Concept[] {
         norm: toks[i].norm,
         lexicon: false,
         tok: toks[i],
+        end: toks[i].index + toks[i].surface.length,
       });
       i += 1;
     }
@@ -329,6 +333,39 @@ function rank(text: string, lang: Lang): { key: string; label: string }[] {
     .map(([key, e]) => ({ key, label: e.label }));
 }
 
+/** Placeholders left by the writer ([À COMPLÉTER : …] / [TO COMPLETE: …]), never CV content. */
+const PLACEHOLDER_RE = /\[(?:À|A) COMPL[ÉE]TER[^\]\n]*\]|\[TO COMPLETE[^\]\n]*\]/giu;
+
+/** Same-length blanking of placeholders, so offsets stay valid. */
+export function maskPlaceholders(text: string): string {
+  return text.replace(PLACEHOLDER_RE, (m) => ' '.repeat(m.length));
+}
+
+export interface SkillOccurrence {
+  key: string;
+  label: string;
+  start: number;
+  end: number;
+  /** ambiguous form in its common-word use (offer side: not a skill) */
+  weak: boolean;
+  /** failed its exact-case rule: an ordinary word on both sides */
+  wrongCase: boolean;
+}
+
+/** Every skills-lexicon concept in `text`, with its span (placeholders masked). */
+export function lexiconOccurrences(text: string): SkillOccurrence[] {
+  return concepts(maskPlaceholders(text))
+    .filter((c) => c.lexicon)
+    .map((c) => ({
+      key: c.key,
+      label: c.label,
+      start: c.tok.index,
+      end: c.end,
+      weak: c.weak === true,
+      wrongCase: c.wrongCase === true,
+    }));
+}
+
 export function extractKeywords(text: string, lang: Lang): string[] {
   return rank(text, lang).map((r) => r.key);
 }
@@ -347,8 +384,9 @@ export function compareKeywords(
 } {
   const offerText = [offer.title ?? '', offer.text].join(' ');
   const ranked = rank(offerText, offer.lang);
+  // A placeholder naming a missing skill is not the skill.
   const cvSet = new Set(
-    concepts(cvText)
+    concepts(maskPlaceholders(cvText))
       .filter((c) => !c.wrongCase)
       .map((c) => c.key),
   );

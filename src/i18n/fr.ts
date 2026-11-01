@@ -38,6 +38,8 @@ export const fr: Record<string, string> = {
 
   // --- Rédacteur ---
   'writer.placeholder': 'À COMPLÉTER : valeur à confirmer',
+  'writer.skillPlaceholder': 'À COMPLÉTER : {label} ?',
+  'writer.askSkills': 'Avez-vous de l’expérience avec {list} ? Si oui, où et comment ?',
 
   // --- Scène animée ---
   'scene.label': "Plateau de recrutement : suivi animé de l'analyse de votre CV",

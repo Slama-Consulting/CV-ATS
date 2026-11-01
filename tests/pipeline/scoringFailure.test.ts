@@ -35,7 +35,8 @@ describe('post-rewrite scoring failure', () => {
     await runPipeline(
       { cv, offer, client, outLang: 'fr', minRoomMs: 0, sleep: async () => {} },
       (e) => events.push(e),
-      async () => ({}),
+      // C-1: Kubernetes is missing from the CV; the candidate confirms it, so the rewrite keeps it.
+      async () => ({ q_skills: 'Oui, Kubernetes en production chez Acme.' }),
     );
     const fin = events.at(-1) as Extract<PipelineEvent, { type: 'finished' }>;
     expect(fin.type).toBe('finished');

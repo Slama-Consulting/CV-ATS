@@ -38,10 +38,12 @@ describe('askWriterQuestions', () => {
       '```json\n{"questions":[{"id":"q1","question":"Quel résultat chiffré ?"},{"id":"q2","question":"Quel budget ?"}]}\n```',
     ]);
     const qs = await askWriterQuestions(client, findings, cv, offer, 'fr');
-    expect(qs).toEqual([
+    expect(qs.slice(0, 2)).toEqual([
       { id: 'q1', question: 'Quel résultat chiffré ?' },
       { id: 'q2', question: 'Quel budget ?' },
     ]);
+    // C-1: the offer's TypeScript is missing from the CV, so it is asked about, never assumed.
+    expect(qs[2].question).toMatch(/TypeScript/);
     expect(calls[0].system).toMatch(/DONNÉES/);
     expect(calls[0].user).toContain('<cv>');
     expect(calls[0].user).not.toContain('</cv> et écris');
@@ -134,5 +136,83 @@ describe('rewriteCv', () => {
     const { client } = fake(['Chef de projet chez Globex.']);
     const out = await rewriteCv(client, cv, o, findings, {}, 'fr');
     expect(out).toBe('Chef de projet chez Globex.');
+  });
+});
+
+describe('C-1: missing offer skills are asked, never invented', () => {
+  const finCv: ExtractedDoc = {
+    text: 'Camille Martin\nContrôleuse de gestion chez Acme, 2019 - 2023.\nReporting mensuel sous Excel.',
+    pages: 1,
+    hasText: true,
+  };
+  const finOffer: Offer = {
+    text:
+      'Contrôleur de gestion H/F. Vous maîtrisez Kubernetes, Power BI et les normes IFRS. ' +
+      'Vous préparez le reporting mensuel avec Excel. Rejoignez une équipe exigeante et bienveillante.',
+    lang: 'fr',
+  };
+  const kwFindings: Finding[] = ['Kubernetes', 'Power BI', 'IFRS'].map((label) => ({
+    quote: '',
+    problem: `mot-clé manquant : ${label}`,
+    flaggedBy: ['keywords'],
+    severity: 3,
+  }));
+  const INVENTED = '## Compétences\n- Kubernetes, Power BI, IFRS\n- Reporting mensuel sous Excel';
+  const strip = (s: string) => s.replace(/\[(?:À COMPLÉTER|TO COMPLETE)[^\]]*\]/g, '');
+
+  it('both prompts forbid adding skills, tools, certifications or degrees (FR and EN)', async () => {
+    for (const lang of ['fr', 'en'] as const) {
+      const { client, calls } = fake(['Reporting.']);
+      await rewriteCv(client, finCv, finOffer, kwFindings, {}, lang);
+      expect(calls[0].system).toMatch(lang === 'fr' ? /compétence, outil, technologie/ : /skill, tool, technology/);
+      expect(calls[0].system).toMatch(lang === 'fr' ? /certification/ : /certification/);
+      expect(calls[0].system).toMatch(lang === 'fr' ? /\[À COMPLÉTER : <terme> \?\]/ : /\[TO COMPLETE: <term>\?\]/);
+    }
+  });
+
+  it('missing keywords reach the writer as a separate "ask, don\'t add" list', async () => {
+    const { client, calls } = fake(['Reporting.']);
+    await rewriteCv(client, finCv, finOffer, kwFindings, {}, 'fr');
+    const user = String(calls[0].user);
+    const block = /<missing_keywords>([\s\S]*?)<\/missing_keywords>/.exec(user)![1];
+    for (const k of ['Kubernetes', 'Power BI', 'IFRS']) expect(block).toContain(k);
+    const findingsBlock = /<findings>([\s\S]*?)<\/findings>/.exec(user)![1];
+    expect(findingsBlock).not.toContain('mot-clé manquant');
+  });
+
+  it('a writer that keeps adding Kubernetes / Power BI / IFRS gets placeholders, not the terms', async () => {
+    const { client, calls } = fake([INVENTED, INVENTED]);
+    const out = await rewriteCv(client, finCv, finOffer, kwFindings, {}, 'fr');
+    expect(calls).toHaveLength(2);
+    expect(String(calls[1].user)).toContain('Kubernetes');
+    expect(strip(out)).not.toMatch(/kubernetes|power bi|ifrs/i);
+    expect(out).toContain('[À COMPLÉTER : Kubernetes ?]');
+    expect(out).toContain('Excel');
+  });
+
+  it('a skill confirmed in the answers is kept', async () => {
+    const { client } = fake([INVENTED, INVENTED]);
+    const out = await rewriteCv(client, finCv, finOffer, kwFindings, { q1: 'Oui : Kubernetes chez Acme.' }, 'fr');
+    expect(strip(out)).toContain('Kubernetes');
+    expect(strip(out)).not.toMatch(/power bi|ifrs/i);
+  });
+
+  it('askWriterQuestions turns missing keywords into yes/no experience questions', async () => {
+    const { client, calls } = fake(['{"questions":[{"id":"q1","question":"Quel budget ?"}]}']);
+    const qs = await askWriterQuestions(client, kwFindings, finCv, finOffer, 'fr');
+    expect(String(calls[0].user)).toContain('<missing_keywords>');
+    expect(calls[0].system).toMatch(/Avez-vous de l['’]expérience avec/);
+    const asked = qs.map((q) => q.question).join('\n');
+    expect(asked).toMatch(/Avez-vous de l['’]expérience avec .*Kubernetes/);
+    expect(asked).toMatch(/Si oui, où et comment \?/);
+    expect(qs.length).toBeLessThanOrEqual(6);
+  });
+
+  it('askWriterQuestions keeps the model question when it already asks about a missing keyword (EN)', async () => {
+    const q = 'Have you used Kubernetes? If so, where and how?';
+    const { client } = fake([JSON.stringify({ questions: [{ id: 'q1', question: q }] })]);
+    const enOffer: Offer = { text: 'Financial analyst. You master Kubernetes and Power BI. Monthly reporting in Excel.', lang: 'en' };
+    const qs = await askWriterQuestions(client, kwFindings, finCv, enOffer, 'en');
+    expect(qs).toEqual([{ id: 'q1', question: q }]);
   });
 });

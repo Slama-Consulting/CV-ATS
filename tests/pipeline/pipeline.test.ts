@@ -155,7 +155,8 @@ describe('runPipeline with a client', () => {
     await runPipeline(
       { cv, offer: padded, client, outLang: 'fr', minRoomMs: 0, sleep: instantSleep().sleep },
       (e) => events.push(e),
-      async () => ({ q1: 'Réduction de 20 % des coûts' }),
+      // C-1: Kubernetes is not in the CV; the rewrite may only claim it once the candidate confirms it.
+      async () => ({ q1: 'Réduction de 20 % des coûts', q_skills: 'Oui, Kubernetes chez Acme Industries.' }),
     );
     const fin = events.at(-1) as Fin;
     expect(fin.type).toBe('finished');
@@ -220,7 +221,9 @@ describe('runPipeline with a client', () => {
       { cv, offer, client, outLang: 'fr', minRoomMs: 0, sleep: instantSleep().sleep },
       (e) => events.push(e),
       async (q) => {
-        expect(q).toEqual([{ id: 'q1', question: 'Quel résultat ?' }]);
+        expect(q[0]).toEqual({ id: 'q1', question: 'Quel résultat ?' });
+        // C-1: the offer's missing skills are asked about too.
+        expect(q.some((x) => /Kubernetes/.test(x.question))).toBe(true);
         rewritesAtAsk = calls.filter((c) => c.schemaName === undefined && /réécris un CV/.test(c.system)).length;
         return {};
       },
@@ -234,7 +237,18 @@ describe('runPipeline with a client', () => {
 
   it('does not ask the user when there are no questions', async () => {
     const { client } = fake({ questions: [] });
-    const { events, asked } = await run(client);
+    // An offer fully covered by the CV: no missing keyword to ask about (C-1).
+    const covered: Offer = { text: 'Chef de projet TypeScript.', lang: 'fr' };
+    const events: PipelineEvent[] = [];
+    let asked: unknown;
+    await runPipeline(
+      { cv, offer: covered, client, outLang: 'fr', minRoomMs: 0, sleep: instantSleep().sleep },
+      (e) => events.push(e),
+      async (q) => {
+        asked = q;
+        return {};
+      },
+    );
     expect(asked).toBeUndefined();
     expect(events.map((e) => e.type)).not.toContain('needs_answers');
     expect(events.at(-1)?.type).toBe('finished');
@@ -479,5 +493,25 @@ describe('robustness', () => {
     const rewrite = calls.find((c) => c.schemaName === undefined && /réécris un CV/.test(c.system));
     expect(String(rewrite?.user)).toContain('<answers>');
     expect(String(rewrite?.user)).not.toContain('Réponse :');
+  });
+});
+
+describe('C-1: the after score never rewards an invented skill', () => {
+  it('a writer that adds Kubernetes without support gets a placeholder and no keyword gain from it', async () => {
+    const { client } = fake();
+    const padded: Offer = {
+      ...offer,
+      text: `${offer.text} ${Array.from({ length: 5 }, () => 'Nous recherchons un candidat pour rejoindre notre équipe et le poste.').join(' ')}`,
+    };
+    const events: PipelineEvent[] = [];
+    await runPipeline(
+      { cv, offer: padded, client, outLang: 'fr', minRoomMs: 0, sleep: instantSleep().sleep },
+      (e) => events.push(e),
+      async () => ({}),
+    );
+    const fin = events.at(-1) as Fin;
+    expect(fin.cv).toContain('[À COMPLÉTER : Kubernetes ?]');
+    expect(fin.cv.replace(/\[À COMPLÉTER[^\]]*\]/g, '')).not.toMatch(/kubernetes/i);
+    expect(fin.score.parts.keywords).toBeLessThanOrEqual(fin.before.parts.keywords);
   });
 });
