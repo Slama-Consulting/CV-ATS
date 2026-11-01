@@ -33,6 +33,20 @@ export function pageScale(page: unknown): number {
 
 export interface ExtractDeps {
   renderPage?: PageRenderer;
+  /**
+   * Render the pages of a scanned (text-less) PDF to images. Off by default: the CV
+   * path never uses those images, so rendering them would only cost time and memory.
+   */
+  renderScanned?: boolean;
+}
+
+/** Words on a typical CV page, used where the real page count is unknown. */
+export const WORDS_PER_PAGE = 450;
+
+/** Page estimate for text without pages (pasted text, DOCX, the rewritten CV): at least 1. */
+export function estimatePages(text: string): number {
+  const words = text.split(/\s+/).filter(Boolean).length;
+  return Math.max(1, Math.ceil(words / WORDS_PER_PAGE));
 }
 
 function build(text: string, pages: number): ExtractedDoc {
@@ -41,7 +55,7 @@ function build(text: string, pages: number): ExtractedDoc {
 }
 
 export function extractFromText(text: string): ExtractedDoc {
-  return build(text, 1);
+  return build(text, estimatePages(text));
 }
 
 const browserRenderer: PageRenderer = async (page, scale) => {
@@ -58,25 +72,62 @@ const browserRenderer: PageRenderer = async (page, scale) => {
   return canvas.toDataURL('image/jpeg', 0.8);
 };
 
-const NODE_WORKER = 'pdfjs-dist/legacy/build/pdf.worker.mjs'; // kept out of the browser bundle
+type Pdfjs = typeof import('pdfjs-dist/legacy/build/pdf.mjs');
 
-let pdfjsPromise: Promise<typeof import('pdfjs-dist/legacy/build/pdf.mjs')> | undefined;
+/** pdf.js plus the extra getDocument options its environment needs. */
+export interface PdfjsRuntime {
+  pdfjs: Pdfjs;
+  documentOptions?: Record<string, unknown>;
+}
 
-function loadPdfjs() {
-  pdfjsPromise ??= (async () => {
-    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-    if (typeof document === 'undefined') {
-      // Node (Vitest): run the worker in-process.
-      (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = await import(
-        /* @vite-ignore */ NODE_WORKER
-      );
-    } else {
-      const url = (await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')).default;
-      pdfjs.GlobalWorkerOptions.workerSrc = url;
-    }
-    return pdfjs;
-  })();
+export type PdfjsLoader = () => Promise<PdfjsRuntime>;
+
+// Browser: pdf.js and its worker are separate chunks, loaded on the first PDF.
+// Node (Vitest) installs its own loader from the test setup, so no Node-only
+// import ever reaches this module (and the browser build).
+const browserLoader: PdfjsLoader = async () => {
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const url = (await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')).default;
+  pdfjs.GlobalWorkerOptions.workerSrc = url;
+  return { pdfjs };
+};
+
+let pdfjsLoader: PdfjsLoader = browserLoader;
+let pdfjsPromise: Promise<PdfjsRuntime> | undefined;
+
+/** Replaces the pdf.js loader (tests); `undefined` restores the browser one. */
+export function setPdfjsLoader(loader: PdfjsLoader | undefined): void {
+  pdfjsLoader = loader ?? browserLoader;
+  pdfjsPromise = undefined;
+}
+
+export function getPdfjsLoader(): PdfjsLoader {
+  return pdfjsLoader;
+}
+
+// A failed load (offline blip, stale chunk after a deploy) is forgotten, so the
+// next PDF retries instead of failing forever until the page is reloaded.
+function loadPdfjs(): Promise<PdfjsRuntime> {
+  if (!pdfjsPromise) {
+    const p = pdfjsLoader().catch((e: unknown) => {
+      if (pdfjsPromise === p) pdfjsPromise = undefined;
+      throw e;
+    });
+    pdfjsPromise = p;
+  }
   return pdfjsPromise;
+}
+
+/**
+ * getDocument with eval disabled and the runtime's options. pdf.js 6 no longer has
+ * an eval path (the option is gone from its types); it is still passed so that a
+ * future downgrade to a version that has one keeps it off.
+ */
+async function openPdf(file: File) {
+  const { pdfjs, documentOptions } = await loadPdfjs();
+  const data = new Uint8Array(await file.arrayBuffer());
+  const params = { data, isEvalSupported: false, ...documentOptions };
+  return pdfjs.getDocument(params as Parameters<Pdfjs['getDocument']>[0]);
 }
 
 const Y_BREAK = 3; // points: a larger vertical jump is a new line
@@ -106,18 +157,8 @@ function normalize(text: string): string {
     .trim();
 }
 
-async function nodeOptions(): Promise<{ standardFontDataUrl?: string }> {
-  if (typeof document !== 'undefined') return {};
-  const { pathToFileURL } = await import('node:url');
-  const { createRequire } = await import('node:module');
-  const dir = createRequire(import.meta.url).resolve('pdfjs-dist/package.json').replace(/package\.json$/, '');
-  return { standardFontDataUrl: pathToFileURL(dir + 'standard_fonts/').href };
-}
-
 async function extractPdf(file: File, deps: ExtractDeps): Promise<ExtractedDoc> {
-  const pdfjs = await loadPdfjs();
-  const data = new Uint8Array(await file.arrayBuffer());
-  const task = pdfjs.getDocument({ data, ...(await nodeOptions()) });
+  const task = await openPdf(file);
   const pdf = await task.promise;
   try {
     const pages = pdf.numPages;
@@ -128,7 +169,7 @@ async function extractPdf(file: File, deps: ExtractDeps): Promise<ExtractedDoc> 
       parts.push(joinItems(content.items));
     }
     const doc = build(normalize(parts.join('\n')), pages);
-    if (!doc.hasText) {
+    if (!doc.hasText && deps.renderScanned) {
       const render = deps.renderPage ?? browserRenderer;
       doc.images = [];
       for (let i = 1; i <= Math.min(pages, MAX_PAGES); i++) {
@@ -148,9 +189,7 @@ async function extractPdf(file: File, deps: ExtractDeps): Promise<ExtractedDoc> 
  * The 10-page limit does not apply: only the first pages are ever rendered.
  */
 export async function renderPages(file: File, opts: { max: number }, deps: ExtractDeps = {}): Promise<string[]> {
-  const pdfjs = await loadPdfjs();
-  const data = new Uint8Array(await file.arrayBuffer());
-  const task = pdfjs.getDocument({ data, ...(await nodeOptions()) });
+  const task = await openPdf(file);
   const pdf = await task.promise;
   try {
     const render = deps.renderPage ?? browserRenderer;
@@ -171,7 +210,7 @@ async function extractDocx(file: File): Promise<ExtractedDoc> {
   // mammoth's Node build only accepts `buffer`; its browser build only `arrayBuffer`.
   const input = typeof document === 'undefined' ? { buffer: Buffer.from(arrayBuffer) } : { arrayBuffer };
   const { value } = await mammoth.extractRawText(input);
-  return build(value, 1);
+  return build(value, estimatePages(value));
 }
 
 export async function extractDocument(file: File, deps: ExtractDeps = {}): Promise<ExtractedDoc> {

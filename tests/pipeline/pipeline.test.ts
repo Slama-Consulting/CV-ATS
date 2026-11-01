@@ -601,3 +601,25 @@ describe('I-2: abort stops the pipeline', () => {
     expect(events).toHaveLength(0);
   });
 });
+
+describe('M-1: the after score counts the pages of the rewritten text', () => {
+  async function afterAts(rewrite: string): Promise<number> {
+    const base = fake().client;
+    const client: AiClient = { ...base, complete: async (c) => (c.schemaName ? base.complete(c) : rewrite) };
+    const events: PipelineEvent[] = [];
+    await runPipeline(
+      { cv, offer, client, outLang: 'fr', minRoomMs: 0, sleep: instantSleep().sleep },
+      (e) => events.push(e),
+      async () => ({}),
+    );
+    return (events.at(-1) as Fin).score.parts.ats;
+  }
+
+  it('a rewrite of ~4 pages loses the "too long" ATS points that a 1-page rewrite keeps', async () => {
+    const head = '## Profil\nJean Dupont\njean.dupont@example.com\nChef de projet chez Acme Industries.\n';
+    const line = 'Pilotage de projets transverses et suivi des équipes. ';
+    const short = await afterAts(head + line.repeat(25)); // ~1 page: neither too short nor too long
+    const long = await afterAts(head + line.repeat(220));
+    expect(long).toBeLessThan(short);
+  });
+});

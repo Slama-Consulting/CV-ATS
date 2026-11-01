@@ -1,12 +1,15 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
   MAX_PAGES,
   ExtractError,
+  estimatePages,
   extractDocument,
   extractFromText,
+  getPdfjsLoader,
   MAX_RENDER_EDGE,
   pageScale,
   renderPages,
+  setPdfjsLoader,
 } from '../../src/core/extract';
 import { PDFDocument } from 'pdf-lib';
 import { textPdf, positionedPdf, scannedPdf, docxBytes, KNOWN_PHRASE } from '../fixtures/build';
@@ -29,15 +32,15 @@ describe('extract', () => {
     expect(doc.images).toBeUndefined();
   });
 
-  it('renders pages of a scanned PDF to images', async () => {
-    const doc = await extractDocument(pdfFile(await scannedPdf(2)), stub);
+  it('renders pages of a scanned PDF to images when asked', async () => {
+    const doc = await extractDocument(pdfFile(await scannedPdf(2)), { ...stub, renderScanned: true });
     expect(doc.hasText).toBe(false);
     expect(doc.pages).toBe(2);
     expect(doc.images).toEqual(['data:image/jpeg;base64,STUB', 'data:image/jpeg;base64,STUB']);
   });
 
   it('limits scanned images to MAX_PAGES', async () => {
-    const doc = await extractDocument(pdfFile(await scannedPdf(MAX_PAGES)), stub);
+    const doc = await extractDocument(pdfFile(await scannedPdf(MAX_PAGES)), { ...stub, renderScanned: true });
     expect(doc.images).toHaveLength(MAX_PAGES);
   });
 
@@ -121,5 +124,79 @@ describe('extract', () => {
     expect(extractFromText('court')).toMatchObject({ pages: 1, hasText: false });
     const long = 'x'.repeat(60);
     expect(extractFromText(long)).toEqual({ text: long, pages: 1, hasText: true });
+  });
+});
+
+describe('M-4: scanned CV pages are not rendered by default', () => {
+  it('extractDocument does not call the renderer unless asked', async () => {
+    const renderPage = vi.fn(async () => 'data:image/jpeg;base64,STUB');
+    const doc = await extractDocument(pdfFile(await scannedPdf(2)), { renderPage });
+    expect(doc.hasText).toBe(false);
+    expect(doc.images).toBeUndefined();
+    expect(renderPage).not.toHaveBeenCalled();
+  });
+});
+
+describe('M-1: page estimate for pasted text and DOCX', () => {
+  const words = (n: number) => Array.from({ length: n }, (_, i) => `mot${i}`).join(' ');
+
+  it('estimatePages: about 450 words per page, at least 1', () => {
+    expect(estimatePages('')).toBe(1);
+    expect(estimatePages(words(450))).toBe(1);
+    expect(estimatePages(words(451))).toBe(2);
+    expect(estimatePages(words(1400))).toBe(4);
+  });
+
+  it('extractFromText uses the estimate, so a long pasted CV can be flagged as too long', () => {
+    expect(extractFromText(words(1400)).pages).toBe(4);
+    expect(extractFromText(words(100)).pages).toBe(1);
+  });
+
+  it('a DOCX gets an estimated page count', async () => {
+    const doc = await extractDocument(
+      file(await docxBytes(), 'cv.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+    );
+    expect(doc.pages).toBe(estimatePages(doc.text));
+  });
+});
+
+describe('M-5 / M-6: pdf.js loading', () => {
+  const real = getPdfjsLoader();
+  afterEach(() => setPdfjsLoader(real));
+
+  it('a failed pdf.js chunk import is not cached: the next extraction retries and succeeds', async () => {
+    let n = 0;
+    setPdfjsLoader(async () => {
+      n += 1;
+      if (n === 1) throw new TypeError('Failed to fetch dynamically imported module');
+      return real();
+    });
+    await expect(extractDocument(pdfFile(await textPdf(1)), stub)).rejects.toThrow(/Failed to fetch/);
+    const doc = await extractDocument(pdfFile(await textPdf(1)), stub);
+    expect(doc.text).toContain(KNOWN_PHRASE);
+    expect(n).toBe(2);
+  });
+
+  it('getDocument is called with isEvalSupported: false (CV and model paths)', async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    setPdfjsLoader(async () => {
+      const rt = await real();
+      const pdfjs = new Proxy(rt.pdfjs, {
+        get(target, prop, recv) {
+          if (prop === 'getDocument') {
+            return (o: Record<string, unknown>) => {
+              seen.push(o);
+              return target.getDocument(o as never);
+            };
+          }
+          return Reflect.get(target, prop, recv);
+        },
+      });
+      return { ...rt, pdfjs };
+    });
+    await extractDocument(pdfFile(await textPdf(1)), stub);
+    await renderPages(pdfFile(await textPdf(1)), { max: 1 }, stub);
+    expect(seen).toHaveLength(2);
+    for (const o of seen) expect(o.isEvalSupported).toBe(false);
   });
 });
