@@ -3,12 +3,26 @@ import { AiError, type ContentPart } from '../types';
 
 type Sdk = typeof import('@anthropic-ai/sdk').default;
 
+export type SdkImporter = () => Promise<Sdk>;
+
 // The SDK is loaded on the first API call, outside the main bundle (it is only
 // needed once a key is set and a call is made).
-let sdkModule: Promise<Sdk> | undefined;
-function loadSdk(): Promise<Sdk> {
-  sdkModule ??= import('@anthropic-ai/sdk').then((m) => m.default);
-  return sdkModule;
+const importSdk: SdkImporter = () => import('@anthropic-ai/sdk').then((m) => m.default);
+
+// One in-flight/settled load per importer. A failed load (offline blip, stale
+// chunk after a deploy) is forgotten so the next call retries: the key lives in
+// memory only, and a cached rejection would force a reload that loses it.
+const sdkLoads = new Map<SdkImporter, Promise<Sdk>>();
+function loadSdk(importer: SdkImporter): Promise<Sdk> {
+  let p = sdkLoads.get(importer);
+  if (!p) {
+    p = importer().catch((e: unknown) => {
+      sdkLoads.delete(importer);
+      throw e;
+    });
+    sdkLoads.set(importer, p);
+  }
+  return p;
 }
 
 // Cheapest model that is sufficient for structured JSON output. Haiku 4.5 is
@@ -63,7 +77,8 @@ function mapError(e: unknown, SdkClass: Sdk | undefined): AiError {
   return new AiError('network', e instanceof Error ? e.message : String(e));
 }
 
-export function createClient(apiKey: string): AiClient {
+/** `importer` is injectable for tests; the default loads the bundled SDK chunk. */
+export function createClient(apiKey: string, importer: SdkImporter = importSdk): AiClient {
   // The key lives only in this closure (memory); it is never persisted.
   let SdkClass: Sdk | undefined;
   let sdk: Anthropic | undefined;
@@ -73,7 +88,7 @@ export function createClient(apiKey: string): AiClient {
       ? `${opts.system}\n\nRéponds uniquement par un JSON valide conforme au schéma "${opts.schemaName}", sans texte autour.`
       : opts.system;
     try {
-      SdkClass ??= await loadSdk();
+      SdkClass ??= await loadSdk(importer);
       sdk ??= new SdkClass({
         apiKey,
         dangerouslyAllowBrowser: true,

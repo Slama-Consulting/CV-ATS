@@ -31,7 +31,7 @@ export const SKILLS: ReadonlyArray<readonly string[]> = [
   ['Nginx'], ['Apache'], ['Helm'], ['Prometheus'], ['Grafana'], ['Datadog'], ['ELK'],
   ['OpenShift'], ['VMware'], ['serverless'], ['DevOps'], ['SRE'], ['cloud computing', 'cloud'],
   ['cybersécurité', 'cybersecurity'], ['sécurité informatique', 'information security'],
-  ['réseaux', 'networking'], ['TCP/IP'], ['Active Directory'], ['ITIL'], ['infrastructure as code'],
+  ['réseaux', 'networking', 'réseau informatique'], ['TCP/IP'], ['Active Directory'], ['ITIL'], ['infrastructure as code'],
   // Data / AI
   ['PostgreSQL', 'Postgres'], ['MySQL'], ['MariaDB'], ['Oracle'], ['SQL Server'], ['MongoDB'],
   ['Redis'], ['Elasticsearch'], ['Cassandra'], ['DynamoDB'], ['Snowflake'], ['BigQuery'],
@@ -55,7 +55,7 @@ export const SKILLS: ReadonlyArray<readonly string[]> = [
   ['roadmap'], ['designer'],
   // Project management / methods
   ['project management', 'gestion de projet', 'conduite de projet'], ['project manager', 'chef de projet'],
-  ['Agile', 'agilité'], ['Scrum'], ['Kanban'], ['Lean'], ['Six Sigma'], ['PRINCE2'],
+  ['Agile', 'agilité'], ['Scrum'], ['Kanban'], ['lean management', 'Lean Six Sigma'], ['Six Sigma'], ['PRINCE2'],
   ['PMP'], ['PMI'], ['Jira'], ['Confluence'], ['Trello'], ['Asana'], ['MS Project'],
   ['scrum master'], ['gestion des risques', 'risk management'], ['gestion du changement', 'change management'],
   ['planification', 'planning'], ['budgétisation', 'budgeting'], ['reporting'],
@@ -66,7 +66,7 @@ export const SKILLS: ReadonlyArray<readonly string[]> = [
   ['back-end', 'backend'], ['mobile development', 'développement mobile'], ['embedded systems', 'systèmes embarqués', 'embedded'],
   ['ERP'], ['SAP'], ['Salesforce'], ['CRM'], ['ServiceNow'], ['Odoo'],
   // Marketing / sales / communication
-  ['SEO', 'référencement naturel'], ['SEA', 'référencement payant'], ['SEM'], ['Google Analytics'],
+  ['SEO', 'référencement naturel'], ['référencement payant', 'paid search'], ['SEM'], ['Google Analytics'],
   ['Google Ads'], ['marketing digital', 'digital marketing', 'webmarketing'], ['content marketing', 'marketing de contenu'],
   ['emailing', 'email marketing'], ['growth hacking'], ['social media', 'réseaux sociaux'],
   ['community management', 'community manager'], ['copywriting'], ['HubSpot'], ['Mailchimp'],
@@ -92,7 +92,7 @@ export const SKILLS: ReadonlyArray<readonly string[]> = [
   ['supply chain', 'chaîne logistique'], ['logistique', 'logistics'], ['achats', 'procurement', 'purchasing'],
   ['gestion des stocks', 'inventory management'], ['lean manufacturing'], ['BIM'],
   // Degrees / certifications
-  ['Bac+5'], ['Bac+3'], ['Bac+2'], ['Master', 'MSc'], ['Licence', "Bachelor's degree", 'Bachelor'],
+  ['Bac+5'], ['Bac+3'], ['Bac+2'], ['Master', 'MSc', "master's degree", 'M2'], ['Licence', "Bachelor's degree", 'Bachelor'],
   ['MBA'], ['doctorat', 'PhD'], ['BTS'], ['DUT'], ["diplôme d'ingénieur", 'engineering degree'],
   ['informatique', 'computer science'], ['AWS Certified'], ['CISSP'], ['CFA'], ['ACCA'], ['DSCG'], ['DCG'],
   ['TOEIC'], ['TOEFL'], ['permis B', "driver's license", 'driving license'],
@@ -113,4 +113,28 @@ export const SKILLS: ReadonlyArray<readonly string[]> = [
   ['empathie', 'empathy'], ['écoute', 'active listening'], ['proactivité', 'proactive', 'proactif'],
   ['ownership'], ['gestion du stress', 'stress management'], ['esprit de synthèse', 'synthesis'],
   ['force de proposition'], ['relationnel', 'interpersonal skills'],
+  // Skills spelled as gerunds (exempt from the -ing verb penalty by being here)
+  ['monitoring', 'supervision'], ['programming', 'programmation'], ['debugging', 'débogage', 'debug'],
+  ['forecasting', 'prévisions', 'prévision des ventes'], ['scripting'], ['benchmarking', 'benchmark'],
+  ['profiling'], ['modélisation', 'modeling', 'modelling'], ['scheduling', 'ordonnancement'],
+  ['streaming', 'data streaming'], ['onboarding'],
 ];
+
+/**
+ * Forms that are skills only when written in exactly this case: lowercase they are
+ * common words or verb forms ("j'ai", "ai-je", "sas", "sap").
+ */
+export const EXACT_CASE_FORMS: ReadonlySet<string> = new Set([
+  'AI', 'IA', 'UI', 'UX', 'BI', 'QA', 'HR', 'RH', 'JS', 'TS', 'SAS', 'SAP',
+]);
+
+/**
+ * Forms that double as common words (FR or EN): skills only when capitalised
+ * mid-sentence or in a list / after ':' ("Microsoft Excel", "- Tableau"), not in
+ * "excel dans son travail", "un tableau", "spark joy", "master the art".
+ */
+export const CAPITALISED_FORMS: ReadonlySet<string> = new Set([
+  'Excel', 'Tableau', 'Spark', 'Oracle', 'Swift', 'Rust', 'Ruby', 'Dart', 'Unity', 'Sketch', 'Electron',
+  'Flask', 'Apache', 'Node', 'Rails', 'Puppet', 'Helm', 'Jest', 'Vite', 'Bash', 'Master', 'Licence',
+  'Bachelor', 'Looker', 'Lua', 'Perl', 'Elixir',
+]);

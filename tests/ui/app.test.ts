@@ -731,7 +731,7 @@ describe('stabilization: form', () => {
     const h = mount();
     type($(h.root, '#cv-text'), CV_TEXT);
     type($(h.root, '#offer-text'), OFFER_FR);
-    for (const sel of ['#api-key', '#offer-link']) {
+    for (const sel of ['#api-key', '#offer-link', '#remember-key', '#out-lang']) {
       const ev = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
       $(h.root, sel).dispatchEvent(ev);
       expect(ev.defaultPrevented, sel).toBe(true);
@@ -740,6 +740,10 @@ describe('stabilization: form', () => {
     const ev = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
     $(h.root, '#offer-text').dispatchEvent(ev);
     expect(ev.defaultPrevented).toBe(false);
+    // …and so is Enter on a button (Launch, Test key).
+    const onButton = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    $(h.root, '#test-key').dispatchEvent(onButton);
+    expect(onButton.defaultPrevented).toBe(false);
     expect(h.pipeline).not.toHaveBeenCalled();
   });
 
@@ -819,16 +823,32 @@ describe('stabilization: form', () => {
 });
 
 describe('stabilization: page-level drop guard', () => {
+  function drag(type: string, types: string[]): Event {
+    const ev = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, 'dataTransfer', { value: { types, files: [] } });
+    return ev;
+  }
+
+  it('F8: a text drag/drop (e.g. into a textarea) is left alone', () => {
+    const h = mount();
+    const area = $(h.root, '#offer-text');
+    for (const type of ['dragover', 'drop']) {
+      const ev = drag(type, ['text/plain']);
+      area.dispatchEvent(ev);
+      expect(ev.defaultPrevented, type).toBe(false);
+    }
+  });
+
   it('F8: a file dropped outside the dropzone does not navigate away; restored on destroy', () => {
     const h = mount();
     for (const type of ['dragover', 'drop']) {
-      const ev = new Event(type, { bubbles: true, cancelable: true });
+      const ev = drag(type, ['Files']);
       document.body.dispatchEvent(ev);
       expect(ev.defaultPrevented, type).toBe(true);
     }
     h.app.destroy();
     for (const type of ['dragover', 'drop']) {
-      const ev = new Event(type, { bubbles: true, cancelable: true });
+      const ev = drag(type, ['Files']);
       document.body.dispatchEvent(ev);
       expect(ev.defaultPrevented, type).toBe(false);
     }

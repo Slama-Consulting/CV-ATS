@@ -150,13 +150,16 @@ export function renderInput(state: AppState, actions: InputActions): InputView {
     e.preventDefault();
     actions.submit();
   });
-  // Enter in a single-line field would submit the form implicitly and start a
-  // paid run: only the Launch button (or Enter on it) may launch.
-  for (const input of [offerLink, keyPanel.input]) {
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.isComposing) e.preventDefault();
-    });
-  }
+  // Enter in a single-line field or on a checkbox would submit the form implicitly
+  // and start a paid run: only the Launch button (or Enter on a button) may launch.
+  // Textareas keep Enter for new lines; buttons keep their own activation.
+  form.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    const target = e.target as Element | null;
+    if (target instanceof HTMLTextAreaElement || target instanceof HTMLButtonElement) return;
+    if (target instanceof HTMLInputElement && target.type === 'file') return; // opens the picker
+    e.preventDefault();
+  });
 
   const panelAnalyze = h(
     'div',

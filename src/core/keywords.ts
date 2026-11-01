@@ -1,5 +1,5 @@
 import type { Lang, Offer } from '../types';
-import { SKILLS } from './skillsLexicon';
+import { CAPITALISED_FORMS, EXACT_CASE_FORMS, SKILLS } from './skillsLexicon';
 import { NOISE_EN, NOISE_FR } from './keywordNoise';
 
 const MAX_KEYWORDS = 30;
@@ -106,6 +106,10 @@ function keyOf(text: string): string {
 interface Phrase {
   tokens: string[];
   canonical: string;
+  /** Ambiguous form: matches as a skill only when written exactly like this (AI, IA, SAS). */
+  exact?: string;
+  /** Common-word form: a skill only when capitalised mid-sentence or in a list (Excel, Tableau). */
+  capitalised?: boolean;
 }
 
 const { PHRASES_BY_FIRST, LEXICON_KEYS } = (() => {
@@ -114,7 +118,13 @@ const { PHRASES_BY_FIRST, LEXICON_KEYS } = (() => {
   const add = (form: string, canonical: string): void => {
     const tokens = keyOf(form).split(' ').filter(Boolean);
     const id = tokens.join(' ');
-    if (tokens.length > 0 && !byTokens.has(id)) byTokens.set(id, { tokens, canonical });
+    if (tokens.length === 0 || byTokens.has(id)) return;
+    byTokens.set(id, {
+      tokens,
+      canonical,
+      exact: EXACT_CASE_FORMS.has(form) ? form : undefined,
+      capitalised: CAPITALISED_FORMS.has(form) || undefined,
+    });
   };
   for (const [fr, en] of SYNONYMS) {
     const canonical = keyOf(en);
@@ -166,6 +176,12 @@ interface Concept {
   /** single raw token (stop-word candidate) */
   norm?: string;
   lexicon: boolean;
+  /**
+   * An ambiguous lexicon form in its common-word use ("j'ai", "excel dans", "un
+   * tableau"): never ranked as an offer keyword, but its key still counts on the
+   * CV side, so a CV writing "excel" matches an offer asking for "Excel".
+   */
+  weak?: boolean;
   /** first token of the concept */
   tok: Tok;
 }
@@ -228,6 +244,17 @@ function isCapitalised(text: string, tok: Tok, line: LineInfo): boolean {
 function concepts(text: string): Concept[] {
   const toks = tokenize(text);
   const out: Concept[] = [];
+  let lineAt: ((index: number) => LineInfo) | undefined;
+  /** Case/context rules of ambiguous lexicon forms (computed only for those). */
+  const usedAsSkill = (p: Phrase, first: Tok, surface: string): boolean => {
+    if (p.exact !== undefined) return surface === p.exact;
+    if (p.capitalised) {
+      lineAt ??= lineIndex(text);
+      const line = lineAt(first.index);
+      return isCapitalised(text, first, line) || line.bullet || line.colon < first.index;
+    }
+    return true;
+  };
   let i = 0;
   while (i < toks.length) {
     const hit = PHRASES_BY_FIRST.get(toks[i].key)?.find((p) =>
@@ -235,13 +262,14 @@ function concepts(text: string): Concept[] {
     );
     if (hit) {
       const last = toks[i + hit.tokens.length - 1];
+      // The offer's own spelling, punctuation included (CI/CD, Node.js, d'équipe).
+      const surface = text.slice(toks[i].index, last.index + last.surface.length).replace(/\s+/g, ' ');
+      const lexicon = LEXICON_KEYS.has(hit.canonical);
       out.push({
         key: hit.canonical,
-        // The offer's own spelling, punctuation included (CI/CD, Node.js, d'équipe).
-        label: text
-          .slice(toks[i].index, last.index + last.surface.length)
-          .replace(/\s+/g, ' '),
-        lexicon: LEXICON_KEYS.has(hit.canonical),
+        label: surface,
+        lexicon,
+        weak: lexicon && !usedAsSkill(hit, toks[i], surface),
         tok: toks[i],
       });
       i += hit.tokens.length;
@@ -272,7 +300,7 @@ function rank(text: string, lang: Lang): { key: string; label: string }[] {
   const lineAt = lineIndex(text);
   const freq = new Map<string, { score: number; first: number; label: string }>();
   concepts(text).forEach((c, idx) => {
-    if (c.key.length < 2) return;
+    if (c.key.length < 2 || c.weak) return;
     if (!c.lexicon) {
       if (c.norm !== undefined && (stop.has(c.norm) || stop.has(c.key))) return;
       if (noise.has(c.key) || (c.norm !== undefined && noise.has(c.norm))) return;

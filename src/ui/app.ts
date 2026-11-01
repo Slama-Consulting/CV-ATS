@@ -482,7 +482,10 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
 
   // A file dropped outside a drop zone would make the browser open it and leave
   // the page (losing the form). Drop zones handle their own events first.
-  const blockFileNavigation = (e: DragEvent) => e.preventDefault();
+  // Only file drags: text dragged into the CV/offer textareas must keep working.
+  const blockFileNavigation = (e: DragEvent) => {
+    if (Array.from(e.dataTransfer?.types ?? []).includes('Files')) e.preventDefault();
+  };
   window.addEventListener('dragover', blockFileNavigation);
   window.addEventListener('drop', blockFileNavigation);
 

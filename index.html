@@ -7,7 +7,8 @@
       'unsafe-inline' is limited to styles: GSAP animates through style attributes and the
       results gauges set their width inline. img-src allows data:/blob: for the model-CV page
       images rendered from PDFs. The pdf.js worker is a same-origin file, so worker-src falls
-      back to script-src 'self'. In `vite` dev only, vite.config.ts adds ws: to connect-src
+      back to script-src 'self'. pdf.js's main-thread fallback with JPX/JBIG2 images would
+      need 'wasm-unsafe-eval'; worker text extraction does not, so it is not granted. In `vite` dev only, vite.config.ts adds ws: to connect-src
       for hot reload; the built site ships this policy unchanged.
     -->
     <meta

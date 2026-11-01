@@ -123,3 +123,41 @@ describe('complete: JSON instruction only with schemaName', () => {
     expect(systems[0]).toContain('room_review');
   });
 });
+
+describe('lazy SDK import', () => {
+  function okFetch() {
+    mockFetch(() =>
+      new Response(
+        JSON.stringify({
+          id: 'msg_1', type: 'message', role: 'assistant', model: 'm',
+          content: [{ type: 'text', text: 'ok' }],
+          stop_reason: 'end_turn', stop_sequence: null,
+          usage: { input_tokens: 1, output_tokens: 1 },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+  }
+
+  it('a failed SDK import maps to AiError network', async () => {
+    okFetch();
+    const importer = vi.fn(() => Promise.reject(new TypeError('Failed to fetch dynamically imported module')));
+    expect(await kindOf(createClient('k', importer).probe())).toBe('network');
+  });
+
+  it('a failed import is not cached: the next call retries and succeeds', async () => {
+    okFetch();
+    let n = 0;
+    const importer = vi.fn(async () => {
+      n += 1;
+      if (n === 1) throw new TypeError('offline');
+      return (await import('@anthropic-ai/sdk')).default;
+    });
+    const client = createClient('k', importer);
+    expect(await kindOf(client.probe())).toBe('network');
+    await expect(client.probe()).resolves.toBeUndefined();
+    // A new client (e.g. after re-typing the key) also gets a fresh attempt.
+    await expect(createClient('k2', importer).probe()).resolves.toBeUndefined();
+    expect(importer).toHaveBeenCalledTimes(2);
+  });
+});

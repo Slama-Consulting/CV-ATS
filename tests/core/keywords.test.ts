@@ -264,3 +264,47 @@ describe('keyword quality on realistic postings', () => {
     expect(extractKeywords(t, 'fr').length).toBeLessThanOrEqual(30);
   });
 });
+
+describe('ambiguous lexicon forms (case and context rules)', () => {
+  const labels = (text: string, lang: 'fr' | 'en') =>
+    compareKeywords(offer(`${text} ${longPad}`, lang), '').missingLabels;
+
+  it("\"j'ai\" and \"ai-je\" never yield an \"ai\" keyword", () => {
+    expect(extractKeywords("j'ai piloté, ai-je dit, j’ai livré", 'fr')).not.toContain('artificial intelligence');
+    expect(labels("j'ai piloté le projet, ai-je dit", 'fr').map((l) => l.toLowerCase())).not.toContain('ai');
+  });
+
+  it('"IA générative" and "AI engineer" keep the AI skill', () => {
+    expect(labels('Vous travaillerez sur l’IA générative.', 'fr')).toContain('IA');
+    expect(labels('We hire an AI engineer.', 'en')).toContain('AI');
+  });
+
+  it('"sea freight" is not the SEA skill', () => {
+    // As a lexicon skill (x3, twice) "sea" would outrank python (x3, once); as a plain word (x1) it cannot.
+    expect(extractKeywords('sea freight, sea Python', 'en')[0]).toBe('python');
+    expect(labels('sea freight', 'en')).not.toContain('SEA');
+  });
+
+  it('"Microsoft Excel" keeps Excel; "excel dans son travail" does not', () => {
+    expect(labels('Maîtrise de Microsoft Excel.', 'fr')).toContain('Microsoft Excel');
+    expect(labels('Bonne maîtrise d’Excel et de Python.', 'fr')).toContain('Excel');
+    expect(labels('Elle excel dans son travail.', 'fr').map((l) => l.toLowerCase())).not.toContain('excel');
+  });
+
+  it('a common-word form in its skill case still matches a lowercase CV mention', () => {
+    const r = compareKeywords(offer(`Outils : Excel, Tableau. ${longPad}`, 'fr'), 'excel et tableau');
+    expect(r.matchedLabels).toEqual(expect.arrayContaining(['Excel', 'Tableau']));
+  });
+
+  it('"tableau" and "master" as plain words are not skills', () => {
+    const l = labels('Un tableau de chiffres. Il faut master the basics.', 'en').map((x) => x.toLowerCase());
+    expect(l).not.toContain('tableau');
+    expect(l).not.toContain('master');
+  });
+
+  it('gerund skills are not demoted as verbs: monitoring is in the EN fixture top 30', () => {
+    const t = readFileSync(fileURLToPath(new URL('../fixtures/offers/en-data-engineer.txt', import.meta.url)), 'utf8');
+    expect(compareKeywords(offer(t, 'en'), '').missingLabels.map((x) => x.toLowerCase())).toContain('monitoring');
+    expect(extractKeywords('debugging profiling Python', 'en').slice(0, 2)).toEqual(['debugging', 'profiling']);
+  });
+});
