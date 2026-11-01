@@ -23,6 +23,8 @@ export interface RoomState {
   errorKind?: AiErrorKind;
   /** Search desk only: why the last source failed (source_error). */
   errorReason?: SourceErrorReason;
+  /** Search desk only: sources that failed (successes are counted in `findings`). */
+  errors?: number;
 }
 
 export interface SceneState {

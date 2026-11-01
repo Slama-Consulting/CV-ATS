@@ -98,7 +98,11 @@ type RoomView = NonNullable<FloorPlan['rooms'][SceneRoomId]>;
 
 function renderStatus(view: RoomView, room: SceneRoomId, s: RoomState, mode: SceneMode): void {
   const cx = roomRect(room).x + roomRect(room).w / 2;
-  if (s.status === 'needs_key') setPill(view.statusBg, view.statusText, t('scene.needsKey'), cx, 8);
+  // Search desk done with some failed sources: a neutral pill, not a red one.
+  const partial = mode === 'search' && s.status === 'done' && s.findings > 0 && (s.errors ?? 0) > 0;
+  view.g.classList.toggle('is-partial', partial);
+  if (partial) setPill(view.statusBg, view.statusText, t('scene.search.partial', { n: s.errors ?? 0 }), cx, 8);
+  else if (s.status === 'needs_key') setPill(view.statusBg, view.statusText, t('scene.needsKey'), cx, 8);
   else if (s.status === 'error') {
     const label = mode === 'search' ? sourceErrorLabel(s.errorReason) : errorLabel(s.errorKind);
     setPill(view.statusBg, view.statusText, label, cx, 8);
@@ -266,7 +270,7 @@ function createSceneOf<E>(root: HTMLElement, opts: SceneOptions, spec: ModeSpec<
       const b = next.rooms[room];
       if (a === b) continue;
       const view = plan.rooms[room]!;
-      if (a.status !== b.status || a.errorReason !== b.errorReason) {
+      if (a.status !== b.status || a.errorReason !== b.errorReason || a.errors !== b.errors) {
         view.g.classList.remove(`is-${a.status}`);
         view.g.classList.add(`is-${b.status}`);
         renderStatus(view, room, b, spec.mode);
@@ -298,7 +302,11 @@ function createSceneOf<E>(root: HTMLElement, opts: SceneOptions, spec: ModeSpec<
         });
       });
     } else if (moved) {
-      const target = next.waitingAnswers ? WAIT_POINT : next.waitingPaste ? PASTE_POINT : SPOTS[next.secretaryAt];
+      const target = next.waitingAnswers
+        ? WAIT_POINT
+        : next.waitingPaste && next.secretaryAt === 'links'
+          ? PASTE_POINT
+          : SPOTS[next.secretaryAt];
       camera.focus(target);
       secretary.moveTo(target);
     }

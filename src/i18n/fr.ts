@@ -89,6 +89,7 @@ export const fr: Record<string, string> = {
   'scene.sub.scoring': 'note sur 5',
   'scene.sub.lounge': 'café',
   'scene.search.paste': 'Collez les résultats',
+  'scene.search.partial': '{n} source(s) en échec',
   'scene.search.ready': 'Recherche terminée',
   'scene.search.line.source': 'Lecture : {source}',
   'scene.search.line.done': '{source} : {count} annonce(s)',

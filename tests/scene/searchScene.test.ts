@@ -438,3 +438,121 @@ describe('search scene (DOM)', () => {
     expect(() => scene.handle({ type: 'done' })).not.toThrow();
   });
 });
+
+describe('fix round 1: final state of the search desk, pending paste, decor rooms', () => {
+  let root: HTMLElement;
+  beforeEach(() => {
+    setLang('fr');
+    root = document.createElement('div');
+    document.body.appendChild(root);
+  });
+  afterEach(() => {
+    root.remove();
+    gsap.globalTimeline.clear();
+    setLang('fr');
+  });
+
+  it('success, then error, then done: the desk ends done (not red), counting 1 success and 1 failure', () => {
+    const s = run([started('free-work'), srcDone('free-work', 3), started('apec'), srcErr('apec'), { type: 'done' }]);
+    expect(s.rooms.search.status).toBe('done');
+    expect(s.rooms.search.findings).toBe(1);
+    expect(s.rooms.search.errors).toBe(1);
+  });
+
+  it('only errors, then done: the desk stays in error', () => {
+    const s = run([started('apec'), srcErr('apec', 'timeout'), { type: 'done' }]);
+    expect(s.rooms.search.status).toBe('error');
+    expect(s.rooms.search.findings).toBe(0);
+    expect(s.rooms.search.errors).toBe(1);
+    expect(s.rooms.search.errorReason).toBe('timeout');
+  });
+
+  it('a search desk never used keeps its idle status at done', () => {
+    const s = run([{ type: 'scoring_started' }, { type: 'done' }]);
+    expect(s.rooms.search.status).toBe('idle');
+  });
+
+  it('DOM: a partial success shows a neutral "1 source(s) en échec" pill, not the red one', () => {
+    const scene = createSearchScene(root, { matchMedia: stubMatchMedia(true).fn });
+    for (const e of [started('free-work'), srcDone('free-work', 3), started('apec'), srcErr('apec'), { type: 'done' } as SearchSceneEvent]) {
+      scene.handle(e);
+    }
+    const desk = root.querySelector('[data-room="search"]')!;
+    expect(desk.classList.contains('is-done')).toBe(true);
+    expect(desk.classList.contains('is-error')).toBe(false);
+    expect(desk.classList.contains('is-partial')).toBe(true);
+    expect(desk.querySelector('[data-part="status"]')?.textContent).toBe('1 source(s) en échec');
+    scene.destroy();
+  });
+
+  it('DOM: two errors and one success -> "2 source(s) en échec"; English label', () => {
+    const scene = createSearchScene(root, { matchMedia: stubMatchMedia(true).fn });
+    for (const e of [started('apec'), srcErr('apec'), started('indeed'), srcErr('indeed', 'forbidden'), started('free-work'), srcDone('free-work', 1), { type: 'done' } as SearchSceneEvent]) {
+      scene.handle(e);
+    }
+    const status = root.querySelector('[data-room="search"] [data-part="status"]')!;
+    expect(status.textContent).toBe('2 source(s) en échec');
+    scene.destroy();
+    setLang('en');
+    const en2 = createSearchScene(root, { matchMedia: stubMatchMedia(true).fn });
+    for (const e of [started('free-work'), srcDone('free-work', 1), started('apec'), srcErr('apec'), { type: 'done' } as SearchSceneEvent]) {
+      en2.handle(e);
+    }
+    expect(root.querySelector('[data-room="search"] [data-part="status"]')?.textContent).toBe('1 source(s) failed');
+    en2.destroy();
+  });
+
+  it('DOM: errors only -> the desk stays red with the reason pill after done', () => {
+    const scene = createSearchScene(root, { matchMedia: stubMatchMedia(true).fn });
+    for (const e of [started('apec'), srcErr('apec'), { type: 'done' } as SearchSceneEvent]) scene.handle(e);
+    const desk = root.querySelector('[data-room="search"]')!;
+    expect(desk.classList.contains('is-error')).toBe(true);
+    expect(desk.classList.contains('is-partial')).toBe(false);
+    expect(desk.querySelector('[data-part="status"]')?.textContent).toBe('accès bloqué');
+    scene.destroy();
+  });
+
+  it('a pending paste survives source events; only links_pasted or done clear it', () => {
+    let s = run([{ type: 'links_waiting', sourceId: 'indeed' }, started('free-work'), got(T1), srcDone('free-work', 1)]);
+    expect(s.waitingPaste).toBe(true);
+    expect(s.secretaryAt).toBe('links');
+    expect(s.rooms.links.status).toBe('active');
+    expect(s.rooms.search.lines).toEqual(['Lecture : Free-Work', T1, 'Free-Work : 1 annonce(s)']);
+    s = run([started('apec'), srcErr('apec')], s);
+    expect(s.waitingPaste).toBe(true);
+    s = reduceSearch(s, { type: 'links_pasted', sourceId: 'indeed' });
+    expect(s.waitingPaste).toBe(false);
+    expect(s.rooms.links.status).toBe('done');
+    const d = run([{ type: 'links_waiting', sourceId: 'indeed' }, { type: 'done' }]);
+    expect(d.waitingPaste).toBe(false);
+  });
+
+  it('DOM: the paste bubble stays and the secretary keeps waiting at the links door during a source', () => {
+    const scene = createSearchScene(root, { matchMedia: stubMatchMedia(true).fn });
+    scene.handle({ type: 'links_waiting', sourceId: 'indeed' });
+    scene.handle(started('free-work'));
+    scene.handle(srcDone('free-work', 0));
+    const bubble = root.querySelector('[data-part="bubble"]')!;
+    expect(bubble.getAttribute('visibility')).toBe('visible');
+    expect(translateOf(root.querySelector('[data-part="secretary"]'))).toEqual(PASTE_POINT);
+    scene.handle({ type: 'links_pasted', sourceId: 'indeed' });
+    expect(bubble.getAttribute('visibility')).toBe('hidden');
+    expect(translateOf(root.querySelector('[data-part="secretary"]'))).toEqual(SPOTS.links);
+    scene.destroy();
+  });
+
+  it('search mode draws the report and writer rooms as plain decor; analysis keeps them live', () => {
+    const scene = createSearchScene(root, { matchMedia: stubMatchMedia(true).fn });
+    for (const r of ['reportScore', 'writer']) {
+      const g = root.querySelector(`[data-room="${r}"]`)!;
+      expect(g.querySelector('.scene-ticker'), r).toBeNull();
+      expect(g.querySelector('.sc-sub'), r).toBeNull();
+      expect(g.querySelector('[data-part="status"]'), r).toBeNull();
+    }
+    scene.destroy();
+    const a = createScene(root, { matchMedia: stubMatchMedia(true).fn });
+    expect(root.querySelector('[data-room="writer"] .sc-sub')?.textContent).toBe('réécrit le CV');
+    expect(root.querySelector('[data-room="writer"] .scene-ticker')).not.toBeNull();
+    a.destroy();
+  });
+});

@@ -269,7 +269,8 @@
 .room__status { visibility: hidden; }
 .room.is-done .room__check { visibility: visible; }
 .room.is-needs_key .room__status,
-.room.is-error .room__status { visibility: visible; }
+.room.is-error .room__status,
+.room.is-partial .room__status { visibility: visible; }
 
 .room__art,
 .room .sc-rt { transition: opacity 0.4s ease, filter 0.4s ease; }

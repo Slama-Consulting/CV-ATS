@@ -364,7 +364,9 @@ export function buildFloorPlan(
   );
 
   const rooms: Partial<Record<SceneRoomId, RoomView>> = {};
-  const decor = (slot: Slot) => slot === 'reception' || slot === 'archive' || slot === 'lounge';
+  // In search mode the report and writer rooms are plain decor (no ticker, no subtitle).
+  const searchDecor = (slot: Slot) => mode === 'search' && (slot === 'reportScore' || slot === 'writer');
+  const decor = (slot: Slot) => slot === 'reception' || slot === 'archive' || slot === 'lounge' || searchDecor(slot);
   for (const slot of MODE_SLOTS[mode]) {
     const r = roomRect(slot);
     const cx = r.x + r.w / 2;
@@ -382,7 +384,7 @@ export function buildFloorPlan(
 
     const nameY = top ? r.y + 20 : r.y + r.h - 26;
     g.appendChild(label(doc, cx, nameY, 'sc-name', tr(`scene.room.${slot}`)));
-    if (slot !== 'archive') g.appendChild(label(doc, cx, nameY + 12, 'sc-sub', tr(`scene.sub.${slot}`)));
+    if (slot !== 'archive' && !searchDecor(slot)) g.appendChild(label(doc, cx, nameY + 12, 'sc-sub', tr(`scene.sub.${slot}`)));
 
     if (!decor(slot)) {
       const room = slot as SceneRoomId;
