@@ -8,7 +8,7 @@ export interface AtsIssue {
 }
 
 const EMAIL = /[^\s@]+@[^\s@]+\.[A-Za-z]{2,}/;
-const PHONE = /(?:\+|00)?\d[\d\s().-]{7,}\d/g;
+const PHONE = /(?:\+|00)?\d[\d 	().-]{7,}\d/g;
 const hasPhone = (t: string) =>
   (t.match(PHONE) ?? []).some((m) => m.replace(/\D/g, '').length >= 9);
 const YEAR = /\b(?:19|20)\d{2}\b/;
@@ -50,7 +50,6 @@ const normHeading = (line: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
-const CORE = ['experience', 'education', 'skills'] as const;
 const ALL_KNOWN = new Set(Object.values(SECTIONS).flat());
 
 function sectionOf(line: string): keyof typeof SECTIONS | null {
@@ -100,14 +99,22 @@ function findColumnRun(lines: string[]): string | undefined {
 
 export function runAtsChecks(
   doc: ExtractedDoc,
-  _lang: Lang,
+  _lang: Lang, // reserved: messages are resolved by key in the UI, so unused here
 ): { issues: AtsIssue[]; scoreOutOf30: number } {
   const issues: AtsIssue[] = [];
   const text = doc.text;
-  const lines = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const candidates: { line: string; afterBlank: boolean; index: number }[] = [];
+  let blank = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const l = raw.trim();
+    if (!l) {
+      blank = true;
+      continue;
+    }
+    candidates.push({ line: l, afterBlank: blank, index: candidates.length });
+    blank = false;
+  }
+  const lines = candidates.map((c) => c.line);
 
   if (!EMAIL.test(text) && !hasPhone(text)) {
     issues.push({ id: 'contact_missing', severity: 4, messageKey: 'ats.contact_missing' });
@@ -117,25 +124,24 @@ export function runAtsChecks(
     issues.push({ id: 'dates_unclear', severity: 3, messageKey: 'ats.dates_unclear' });
   }
 
-  // Unusual section names: only when the standard core sections are mostly absent,
-  // so a normal CV never gets a false positive on a job title or company line.
-  const found = new Set<string>();
-  for (const l of lines) {
-    const s = sectionOf(l);
-    if (s) found.add(s);
-  }
-  if (CORE.filter((c) => found.has(c)).length < 2) {
-    const odd = lines
-      .slice(1)
-      .find((l) => looksLikeHeading(l) && !ALL_KNOWN.has(normHeading(l)));
-    if (odd) {
-      issues.push({
-        id: 'section_name_unusual',
-        line: odd,
-        severity: 2,
-        messageKey: 'ats.section_name_unusual',
-      });
-    }
+  // Unusual section names: a candidate must look like a standalone heading (preceded by a
+  // blank line, or fully upper-case), never sit in the first 3 non-empty lines (name / title /
+  // contact block), and not be a known FR/EN section name.
+  const odd = candidates.find(
+    ({ line, afterBlank, index }) =>
+      index >= 3 &&
+      looksLikeHeading(line) &&
+      !/[.!?]$/.test(line) &&
+      (afterBlank || (line === line.toUpperCase() && line !== line.toLowerCase())) &&
+      !ALL_KNOWN.has(normHeading(line)),
+  );
+  if (odd) {
+    issues.push({
+      id: 'section_name_unusual',
+      line: odd.line,
+      severity: 2,
+      messageKey: 'ats.section_name_unusual',
+    });
   }
 
   const run = findColumnRun(lines);

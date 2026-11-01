@@ -103,6 +103,7 @@ describe('runAtsChecks', () => {
 
   it('a non-standard section quotes the offending line', () => {
     const text = `Paul Durand
+Chef de projet
 paul@example.com 06 11 22 33 44
 
 Mon parcours de vie
@@ -167,6 +168,40 @@ ${filler(160)}
       expect(en[k], k).toBeTruthy();
       expect(fr[k]).not.toMatch(/100\s?%|top\s?3/i);
       expect(en[k]).not.toMatch(/100\s?%|top\s?3/i);
+    }
+  });
+
+  it('clean CV minus Formation and Compétences raises no section_name_unusual', () => {
+    const text = CLEAN.replace(/Formation\n[^\n]*\n[^\n]*\n\n/, '').replace(/Compétences\n[^\n]*\n\n/, '');
+    expect(text).not.toContain('Compétences');
+    expect(text).not.toContain('Formation');
+    const ids = runAtsChecks(doc(text), 'fr').issues.map((i) => i.id);
+    expect(ids).not.toContain('section_name_unusual');
+  });
+
+  it('clean CV plus a "Mon parcours de vie" heading flags that exact line', () => {
+    const text = CLEAN.replace('Langues\n', 'Mon parcours de vie\n');
+    const issue = runAtsChecks(doc(text), 'fr').issues.find((i) => i.id === 'section_name_unusual');
+    expect(issue?.line).toBe('Mon parcours de vie');
+  });
+
+  it('a job-title line right under the name is never flagged', () => {
+    const text = `Claire Martin\nDéveloppeuse web\n\nclaire@example.com\n\n${CLEAN.split('\n').slice(4).join('\n')}`;
+    const issues = runAtsChecks(doc(text), 'fr').issues;
+    expect(issues.find((i) => i.line === 'Développeuse web')).toBeUndefined();
+  });
+
+  it('lines of years only, no real contact, still raise contact_missing', () => {
+    const text = CLEAN.replace('claire.martin@example.com | 06 12 34 56 78 | Lyon', '2018\n2019\n2020\n2021\n2022');
+    const ids = runAtsChecks(doc(text), 'fr').issues.map((i) => i.id);
+    expect(ids).toContain('contact_missing');
+  });
+
+  it('phone-only contact passes, including +33 format', () => {
+    for (const phone of ['06 12 34 56 78', '+33 6 12 34 56 78']) {
+      const text = CLEAN.replace('claire.martin@example.com | 06 12 34 56 78 | Lyon', phone);
+      const ids = runAtsChecks(doc(text), 'fr').issues.map((i) => i.id);
+      expect(ids, phone).not.toContain('contact_missing');
     }
   });
 });
