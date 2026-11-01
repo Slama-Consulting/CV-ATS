@@ -1229,6 +1229,28 @@ h1[tabindex='-1']:focus-visible {
 .md li {
   margin-bottom: 3px;
 }
+.md-table {
+  max-width: 100%;
+  margin: 0 0 10px;
+  overflow-x: auto;
+}
+.md table {
+  border-collapse: collapse;
+  min-width: 100%;
+  font-size: 0.9rem;
+}
+.md th,
+.md td {
+  padding: 6px 10px;
+  border: 1px solid #d8cfc2;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: normal;
+}
+.md th {
+  background: #f1e8da;
+  color: #2e2721;
+}
 .md hr {
   border: 0;
   border-top: 1px solid #d8cfc2;
@@ -1522,6 +1544,22 @@ h1[tabindex='-1']:focus-visible {
   #print-root li {
     break-inside: avoid;
   }
+  #print-root .md-table {
+    overflow: visible;
+  }
+  #print-root .md table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  #print-root .md th,
+  #print-root .md td {
+    border: 0.5pt solid #777777;
+    padding: 2pt 4pt;
+    overflow-wrap: anywhere;
+  }
+  #print-root .md tr {
+    break-inside: avoid;
+  }
   #print-root .md-todo {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
@@ -1720,6 +1758,11 @@ h1[tabindex='-1']:focus-visible {
 .pill--apply {
   background: var(--ui-accent);
   color: var(--ui-on-accent);
+}
+.pill--research {
+  background: var(--ui-warn-bg);
+  color: var(--ui-warn-ink);
+  border-color: var(--ui-warn-ink);
 }
 .pill--pass {
   background: transparent;

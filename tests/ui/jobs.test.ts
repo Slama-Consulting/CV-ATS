@@ -6,7 +6,7 @@ import type { AiClient } from '../../src/ai/client';
 import { setLang } from '../../src/i18n';
 import type { SearchSceneEvent } from '../../src/scene/searchEvents';
 import { setSourceLabelResolver, sourceLabel } from '../../src/scene/searchEvents';
-import { estimateSearchCostEur, type OrchestratorDeps, type SearchInput, type SearchResult } from '../../src/search/orchestrator';
+import { estimateSearchCostRangeEur, type OrchestratorDeps, type SearchInput, type SearchResult } from '../../src/search/orchestrator';
 import { PROFILE_KEY } from '../../src/search/profile';
 import { CUSTOM_SOURCES_KEY, DEFAULT_SOURCES } from '../../src/search/sources';
 import { RUNS_KEY } from '../../src/search/store';
@@ -495,9 +495,10 @@ describe('screen 2: titles and settings', () => {
     const k = mount();
     await toTitles(k, 'sk-test');
     onlySources(k, ['Indeed', 'APEC']);
-    const eur = estimateSearchCostEur(k.client, { pasteSources: 2, listings: 0, reports: 10 });
+    const r = estimateSearchCostRangeEur(k.client, { pasteSources: 2, listings: 0, reports: 10, cvChars: CV_TEXT.length });
+    expect(r.max).toBeGreaterThan(r.typical);
     expect($(k.root, '#jobs-cost').textContent).toBe(
-      `Coût estimé : jusqu’à ~${formatEur(eur, 'fr')} pour cette recherche (lecture des collages et rapports des meilleures offres), facturé sur votre compte Anthropic (estimation, pas un devis).`,
+      `Coût estimé : environ ~${formatEur(r.typical, 'fr')}, jusqu’à ${formatEur(r.max, 'fr')} au maximum pour cette recherche (lecture des collages et rapports des meilleures offres), facturé sur votre compte Anthropic (estimation, pas un devis).`,
     );
   });
 

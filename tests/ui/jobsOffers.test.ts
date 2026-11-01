@@ -6,13 +6,13 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AiClient } from '../../src/ai/client';
-import { estimateDossierCostEur } from '../../src/dossier/dossier';
+import { estimateDossierCostRangeEur } from '../../src/dossier/dossier';
 import { setLang } from '../../src/i18n';
 import { fr } from '../../src/i18n/fr';
 import { setSourceLabelResolver } from '../../src/scene/searchEvents';
 import type { SearchResult } from '../../src/search/orchestrator';
 import { defaultProfile } from '../../src/search/profile';
-import { estimateSearchCostEur } from '../../src/search/orchestrator';
+import { estimateReportCostEur } from '../../src/search/report';
 import { RUNS_KEY } from '../../src/search/store';
 import type { Decision, Listing, ScoredListing } from '../../src/search/types';
 import { AiError } from '../../src/types';
@@ -23,7 +23,8 @@ import type { AppState, JobsState } from '../../src/ui/state';
 
 const CV_TEXT =
   'Jane Doe\njane@example.com\nExpérience\nDéveloppeuse Python chez Acme 2019 - 2023\nCompétences : Python, SQL, Docker, tests automatisés.';
-const NOW = Date.parse('2026-11-02T12:00:00Z');
+// Local noon: the age of a listing is a calendar-day difference in the viewer's own time zone.
+const NOW = new Date(2026, 10, 2, 12, 0).getTime();
 const ALL: Decision[] = ['apply', 'consider', 'research', 'pass'];
 
 const $ = <T extends Element = HTMLElement>(root: ParentNode, sel: string): T => {
@@ -160,7 +161,7 @@ describe('screen 4: the scored list', () => {
     const sort = $<HTMLSelectElement>(root, '#jobs-offers-sort');
     expect($$<HTMLOptionElement>(sort, 'option').map((o) => [o.value, o.textContent])).toEqual([
       ['score', 'Meilleur score'],
-      ['rate', 'Tarif le plus élevé'],
+      ['rate', 'Tarif le plus élevé (tarif journalier d’abord)'],
       ['date', 'Plus récentes'],
     ]);
     choose(sort, 'rate');
@@ -175,8 +176,8 @@ describe('screen 4: the scored list', () => {
     const mk = (id: string, title: string, max: number, score: number) =>
       S(L(id, title, { rate: { min: 100, max, unit: 'day', currency: 'EUR' } }), score, 'consider');
     const list = [mk('1', 'B', 600, 3), mk('2', 'A', 600, 3), mk('3', 'C', 600, 4), mk('4', 'D', 700, 1)];
-    expect(sortListings(list, 'rate', 'fr').map((s) => s.listing.title)).toEqual(['D', 'C', 'A', 'B']);
-    expect(sortListings(list, 'score', 'fr').map((s) => s.listing.title)).toEqual(['C', 'A', 'B', 'D']);
+    expect(sortListings(list, 'rate').map((s) => s.listing.title)).toEqual(['D', 'C', 'A', 'B']);
+    expect(sortListings(list, 'score').map((s) => s.listing.title)).toEqual(['C', 'A', 'B', 'D']);
     // the input is not reordered
     expect(list.map((s) => s.listing.title)).toEqual(['B', 'A', 'C', 'D']);
   });
@@ -208,8 +209,8 @@ describe('screen 4: the scored list', () => {
     const meta = (title: string) => $(rowBy(root, title), '.offer__meta').textContent;
     expect(meta('Android Senior')).toBe('Acme · Free-Work · 490-560 €/j · télétravail partiel, 2 j sur site · publiée il y a 3 j');
     expect(meta('Kotlin Lead')).toBe('via Winside Technology · Indeed · 45-55 k€/an · télétravail complet');
-    expect(meta('Dev Java')).toBe('Indeed · tarif non précisé · pas de télétravail');
-    expect(meta('Archi')).toBe('APEC · 500 €/j · télétravail non précisé · publiée aujourd’hui');
+    expect(meta('Dev Java')).toBe('Indeed · pas de télétravail');
+    expect(meta('Archi')).toBe('APEC · 500 €/j · publiée aujourd’hui');
     expect(meta('Zèbre')).toBe('Indeed · tarif non précisé · télétravail partiel');
   });
 
@@ -219,9 +220,9 @@ describe('screen 4: the scored list', () => {
     const meta = (title: string) => $(rowBy(root, title), '.offer__meta').textContent;
     expect(meta('Android Senior')).toBe('Acme · Free-Work · 490-560 €/day · partly remote, 2 days on site · posted 3 d ago');
     expect(meta('Kotlin Lead')).toBe('via Winside Technology · Indeed · 45-55 k€/yr · fully remote');
-    expect(meta('Dev Java')).toBe('Indeed · rate not stated · no remote work');
+    expect(meta('Dev Java')).toBe('Indeed · no remote work');
     expect(texts($$(root, '.offer__score'))).toEqual(['4.2 / 5', '3.8 / 5', '3.8 / 5', '3.2 / 5', '2.0 / 5']);
-    expect($(root, '#jobs-offers-summary').textContent).toBe('5 offer(s) · Apply: 1 · Consider: 2 · Look into it first: 1 · Pass: 1');
+    expect($(root, '#jobs-offers-summary').textContent).toBe('5 offer(s) · Apply: 1 · Consider: 2 · Research first: 1 · Pass: 1');
   });
 
   it('shows the score with a decimal comma in French, the decision pill and the rule reasons', () => {
@@ -384,6 +385,122 @@ describe('screen 5: the choice, in the same view', () => {
     expect($(root, '#jobs-offers-bar').classList.contains('offers-bar')).toBe(true);
     const css = readFileSync(resolve(__dirname, '../../src/ui/styles.css'), 'utf8');
     expect(css).toMatch(/\.offers-bar\s*\{[^}]*position:\s*sticky[^}]*bottom:\s*0/);
+  });
+});
+
+describe('review fixes: order, dates, pills, duplicates', () => {
+  it('ties on the score are broken by title in code-unit order (the orchestrator order), accents included', () => {
+    const list = [S(L('1', 'Écrivain'), 3, 'research'), S(L('2', 'Zèbre'), 3, 'research'), S(L('3', 'Zebra'), 3, 'research')];
+    expect(sortListings(list, 'score').map((s) => s.listing.title)).toEqual(['Zebra', 'Zèbre', 'Écrivain']);
+    const { root } = direct(jobsState(list));
+    expect(rowTitles(root)).toEqual(['Zebra', 'Zèbre', 'Écrivain']);
+  });
+
+  it('"today" and "yesterday" follow the local calendar day, also just after midnight', () => {
+    const at = (now: number, postedAt: string) => {
+      const { root } = direct(jobsState([S(L('r', 'R', { postedAt }), 3, 'research')]), actions({ now: () => now }));
+      const text = $(root, '.offer__meta').textContent!;
+      root.remove();
+      return text.split(' · ').slice(2);
+    };
+    const afterMidnight = new Date(2026, 10, 2, 0, 30).getTime();
+    const beforeMidnight = new Date(2026, 10, 1, 23, 30).getTime();
+    expect(at(afterMidnight, '2026-11-02')).toEqual(['télétravail complet', 'publiée aujourd’hui']);
+    expect(at(afterMidnight, '2026-11-01')).toEqual(['télétravail complet', 'publiée hier']);
+    expect(at(beforeMidnight, '2026-11-01')).toEqual(['télétravail complet', 'publiée aujourd’hui']);
+    expect(at(beforeMidnight, '2026-11-02')).toEqual(['télétravail complet']); // tomorrow: shown as nothing
+    // an instant: 23:50 local the day before is "yesterday" at 00:30, whatever the zone
+    expect(at(afterMidnight, new Date(2026, 10, 1, 23, 50).toISOString())).toEqual(['télétravail complet', 'publiée hier']);
+    expect(at(afterMidnight, new Date(2026, 10, 2, 0, 5).toISOString())).toEqual(['télétravail complet', 'publiée aujourd’hui']);
+  });
+
+  it('"Se renseigner d’abord" and "À considérer" are styled differently, with tokens that are contrast-checked', () => {
+    const { root } = direct(jobsState([A, B, E]));
+    const cls = (title: string) => $(rowBy(root, title), '.offer__pill').className;
+    expect(cls('Kotlin Lead')).toContain('pill--consider');
+    expect(cls('Zèbre')).toContain('pill--research');
+    expect(cls('Kotlin Lead')).not.toBe(cls('Zèbre'));
+    expect(cls('Android Senior')).toContain('pill--apply');
+    const css = readFileSync(resolve(__dirname, '../../src/ui/styles.css'), 'utf8');
+    expect(css).toMatch(/\.pill--research\s*\{[^}]*var\(--ui-warn-bg\)[^}]*var\(--ui-warn-ink\)/);
+    expect(css).toMatch(/\.pill\s*\{[^}]*var\(--ui-chip-bg\)[^}]*var\(--ui-chip-ink\)/);
+    const contrast = readFileSync(resolve(__dirname, 'contrast.test.ts'), 'utf8');
+    expect(contrast).toContain("['ui-warn-ink', 'ui-warn-bg'");
+    expect(contrast).toContain("['ui-chip-ink', 'ui-chip-bg'");
+  });
+
+  it('an unknown rate or remote said by a rule reason is shown once, in the reasons', () => {
+    const rateReason = S(L('x1', 'Sans tarif', { remote: 'full' }), 3, 'research', ['search.reason.rateUnknown']);
+    const remoteReason = S(L('x2', 'Sans remote', { remote: 'unknown', rate: { min: 500, unit: 'day', currency: 'EUR' } }), 3, 'research', ['search.reason.remoteUnknown']);
+    const noReason = S(L('x3', 'Sans raison', { remote: 'full' }), 3, 'research');
+    const { root } = direct(jobsState([rateReason, remoteReason, noReason]));
+    const count = (title: string, re: RegExp) => (rowBy(root, title).textContent!.match(re) ?? []).length;
+    expect(count('Sans tarif', /tarif non précisé/gi)).toBe(1);
+    expect(count('Sans remote', /télétravail non précisé/gi)).toBe(1);
+    expect($(rowBy(root, 'Sans tarif'), '.offer__reasons').textContent).toBe('Tarif non précisé');
+    expect($(rowBy(root, 'Sans raison'), '.offer__meta').textContent).toBe('Indeed · tarif non précisé · télétravail complet');
+  });
+
+  it('the report region keeps the keyboard focus through pending, error and success', () => {
+    const open = { offersUi: { decisions: [...ALL], sort: 'score' as const, expanded: ['a:1'] } };
+    const state = jobsState([structuredClone(A)], open);
+    let pending = false;
+    let error: 'network' | undefined;
+    const holder: { view?: ReturnType<typeof renderJobsOffers> } = {};
+    const a = actions({
+      isPending: () => pending,
+      reportError: () => error,
+      generateReport: () => {
+        pending = true;
+        error = undefined;
+        holder.view!.refreshReport('a:1');
+      },
+    });
+    const { root, view } = direct(state, a);
+    holder.view = view;
+    const region = $(root, '.offer__report');
+    expect(region.getAttribute('tabindex')).toBe('-1');
+    $<HTMLButtonElement>(region, 'button').focus();
+    $<HTMLButtonElement>(region, 'button').click();
+    // pending: the button is disabled, the region holds the focus
+    expect($<HTMLButtonElement>(region, 'button').disabled).toBe(true);
+    expect(document.activeElement).toBe(region);
+    // error: the new Generate button gets it back
+    pending = false;
+    error = 'network';
+    view.refreshReport('a:1');
+    expect(document.activeElement).toBe($(region, 'button'));
+    expect($<HTMLButtonElement>(region, 'button').disabled).toBe(false);
+    // second try, then success: the report is in the region, which holds the focus
+    $<HTMLButtonElement>(region, 'button').click();
+    expect(document.activeElement).toBe(region);
+    pending = false;
+    state.jobs!.listings[0]!.report = '## A. Résumé\n\ntexte';
+    view.refreshReport('a:1');
+    expect(region.querySelector('h2')!.textContent).toBe('A. Résumé');
+    expect(document.activeElement).toBe(region);
+  });
+
+  it('a report that arrives while the Generate button has the focus leaves the focus on the report', () => {
+    const open = { offersUi: { decisions: [...ALL], sort: 'score' as const, expanded: ['a:1'] } };
+    const state = jobsState([structuredClone(A)], open);
+    const { root, view } = direct(state);
+    const region = $(root, '.offer__report');
+    $<HTMLButtonElement>(region, 'button').focus();
+    expect(region.contains(document.activeElement)).toBe(true);
+    state.jobs!.listings[0]!.report = '## A. Résumé\n\ntexte';
+    view.refreshReport('a:1');
+    expect(region.querySelector('button')).toBeNull();
+    expect(document.activeElement).toBe(region);
+  });
+
+  it('a refresh does not steal the focus from elsewhere', () => {
+    const open = { offersUi: { decisions: [...ALL], sort: 'score' as const, expanded: ['a:1', 'b"2'] } };
+    const { root, view } = direct(jobsState([A, B], open));
+    const other = box(root, 'Kotlin Lead');
+    other.focus();
+    view.refreshReport('a:1');
+    expect(document.activeElement).toBe(other);
   });
 });
 
@@ -620,12 +737,14 @@ describe('in the app: arriving, keys, dossiers', () => {
     const h = mountApp();
     await toOffers(h, 'sk-test');
     check(box(h.root, 'Archi'), true);
-    const cost = (n: number) => formatEur(estimateDossierCostEur(h.client, n, CV_TEXT.length), 'fr');
-    const line = (n: number) => `Coût estimé : jusqu’à ~${cost(n)} pour ${n} dossier(s) (CV adapté et lettre), facturé sur votre compte Anthropic.`;
+    const range = (n: number) => estimateDossierCostRangeEur(h.client, n, CV_TEXT.length);
+    const line = (n: number) =>
+      `Coût estimé : environ ~${formatEur(range(n).typical, 'fr')}, jusqu’à ${formatEur(range(n).max, 'fr')} au maximum pour ${n} dossier(s) (CV adapté et lettre), facturé sur votre compte Anthropic.`;
     expect($(h.root, '#jobs-offers-hint').textContent).toBe(line(1));
     check(box(h.root, 'Zèbre'), true);
     expect($(h.root, '#jobs-offers-hint').textContent).toBe(line(2));
-    expect(estimateDossierCostEur(h.client, 2, CV_TEXT.length)).toBeGreaterThan(estimateDossierCostEur(h.client, 1, CV_TEXT.length));
+    expect(range(2).max).toBeGreaterThan(range(1).max);
+    expect(range(1).max).toBeGreaterThan(range(1).typical);
   });
 
   it('without a key the bar says so and the button stays disabled', async () => {
@@ -700,8 +819,12 @@ describe('in the app: the on-demand report', () => {
     const h = mountApp();
     await toOffers(h, 'sk-test');
     const region = openReport(h.root, 'Android Senior');
-    const expected = formatEur(estimateSearchCostEur(h.client, { pasteSources: 0, listings: 0, reports: 1 }), 'fr');
-    expect($(region, '.offer__report-cost').textContent).toBe(`Coût estimé : jusqu’à ~${expected} (un appel à l’API).`);
+    const r = estimateReportCostEur(h.client, CV_TEXT.length);
+    expect(r.max).toBeGreaterThan(r.typical);
+    expect($(region, '.offer__report-cost').textContent).toBe(
+      `Coût estimé : environ ~${formatEur(r.typical, 'fr')}, jusqu’à ${formatEur(r.max, 'fr')} au maximum pour ce rapport.`,
+    );
+    expect($(region, '.offer__report-cost').textContent).not.toMatch(/appel/);
     $<HTMLButtonElement>(region, 'button').click();
     expect(h.buildReport).toHaveBeenCalledTimes(1);
     const args = h.buildReport.mock.calls[0]!;
@@ -843,6 +966,55 @@ describe('in the app: the on-demand report', () => {
     h.pendings[0]!.resolve('## A. Role\n\nText');
     await flush();
     expect(texts($$($(rowBy(h.root, 'Android Senior'), '.offer__report'), 'h2'))).toEqual(['A. Role']);
+  });
+
+  it('keeps the keyboard focus on the report through the request: pending, error, then success', async () => {
+    const h = mountApp();
+    await toOffers(h, 'sk-test');
+    const region = openReport(h.root, 'Android Senior');
+    $<HTMLButtonElement>(region, 'button').focus();
+    $<HTMLButtonElement>(region, 'button').click();
+    expect(document.activeElement).toBe(region);
+    h.pendings[0]!.reject(new AiError('overloaded', 'x'));
+    await flush();
+    expect(document.activeElement).toBe($(region, 'button'));
+    $<HTMLButtonElement>(region, 'button').click();
+    expect(document.activeElement).toBe(region);
+    h.pendings[1]!.resolve(REPORT);
+    await flush();
+    expect(region.querySelector('h2')).not.toBeNull();
+    expect(document.activeElement).toBe(region);
+  });
+
+  it('does not move the focus when the user went elsewhere while the report was written', async () => {
+    const h = mountApp();
+    await toOffers(h, 'sk-test');
+    const region = openReport(h.root, 'Android Senior');
+    $<HTMLButtonElement>(region, 'button').click();
+    const elsewhere = box(h.root, 'Archi');
+    elsewhere.focus();
+    h.pendings[0]!.resolve(REPORT);
+    await flush();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it('renders the table of section B as a real table (and nothing unsafe in it)', async () => {
+    const h = mountApp();
+    await toOffers(h, 'sk-test');
+    openReport(h.root, 'Android Senior');
+    $<HTMLButtonElement>($(h.root, '.offer__report'), 'button').click();
+    h.pendings[0]!.resolve('## B. Correspondance\n\n| Exigence | Match | Extrait |\n| --- | --- | --- |\n| Kotlin | fort | <img src=x onerror=alert(1)> |\n| SQL | moyen | [x](javascript:alert(1)) |');
+    await flush();
+    const region = $(rowBy(h.root, 'Android Senior'), '.offer__report');
+    expect(texts($$(region, 'th'))).toEqual(['Exigence', 'Match', 'Extrait']);
+    expect($$(region, 'tbody tr').map((tr) => texts($$(tr, 'td')))).toEqual([
+      ['Kotlin', 'fort', '<img src=x onerror=alert(1)>'],
+      ['SQL', 'moyen', 'x)'],
+    ]);
+    expect($(region, '.md-table')).not.toBeNull();
+    expect(region.textContent).not.toContain('---');
+    expect(document.querySelectorAll('img')).toHaveLength(0);
+    expect($$(region, 'a')).toHaveLength(0);
   });
 
   it('a hostile report is rendered as text: no script, no javascript: link', async () => {

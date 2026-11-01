@@ -3,7 +3,8 @@
 // happens, so `<script>`, `<img onerror>` or any tag stays literal text.
 // Supported: # headings (1-4), paragraphs with line breaks, - * + bullets,
 // 1. / 1) numbered lists, **bold** / __bold__, *italic* / _italic_, --- rules,
-// [À COMPLÉTER : …] / [TO COMPLETE: …] placeholders (highlighted), and links
+// [À COMPLÉTER : …] / [TO COMPLETE: …] placeholders (highlighted), pipe tables
+// (header row, alignment row, body rows; cells go through the same inline renderer) and links
 // rendered as plain text (never anchors).
 
 const PLACEHOLDER = String.raw`\[(?:À|A) COMPL[ÉE]TER\s*:[^\]\n]*\]|\[TO COMPLETE\s*:[^\]\n]*\]`;
@@ -61,6 +62,43 @@ const RULE = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const BULLET = /^\s*[-*+]\s+(.*)$/;
 const NUMBERED = /^\s*\d{1,3}[.)]\s+(.*)$/;
 
+/**
+ * The cells of a pipe-table row, or null when the line has no pipe. A leading and a trailing
+ * pipe are optional; `\|` is a literal pipe inside a cell.
+ */
+function tableCells(line: string): string[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.includes('|') || trimmed.startsWith('>')) return null;
+  let body = trimmed.startsWith('|') ? trimmed.slice(1) : trimmed;
+  if (body.endsWith('|') && !body.endsWith('\\|')) body = body.slice(0, -1);
+  const cells: string[] = [];
+  let cur = '';
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i];
+    if (c === '\\' && body[i + 1] === '|') {
+      cur += '|';
+      i++;
+    } else if (c === '|') {
+      cells.push(cur.trim());
+      cur = '';
+    } else {
+      cur += c;
+    }
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+const ALIGN_CELL = /^:?-+:?$/;
+
+/** A table starts with a header row followed by an alignment row (`| --- | :-: |`) of the same width. */
+function isTableStart(header: string, align: string | undefined): boolean {
+  if (align === undefined) return false;
+  const head = tableCells(header);
+  const rule = tableCells(align);
+  return !!head && !!rule && head.some((c) => c !== '') && rule.length === head.length && rule.every((c) => ALIGN_CELL.test(c));
+}
+
 export function renderMarkdown(md: string, doc: Document = document): HTMLElement {
   const root = doc.createElement('div');
   root.className = 'md';
@@ -89,14 +127,50 @@ export function renderMarkdown(md: string, doc: Document = document): HTMLElemen
     open.item = li;
   };
 
-  for (const raw of md.replace(/\r\n?/g, '\n').split('\n')) {
+  const lines = md.replace(/\r\n?/g, '\n').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
     const line = raw.replace(/\s+$/, '');
     if (!line.trim()) {
       close();
       continue;
     }
     let m: RegExpExecArray | null;
-    if ((m = HEADING.exec(line))) {
+    if (isTableStart(line, lines[i + 1])) {
+      close();
+      const head = tableCells(line)!;
+      const width = head.length;
+      const table = doc.createElement('table');
+      const thead = doc.createElement('thead');
+      const hr = doc.createElement('tr');
+      for (const c of head) {
+        const th = doc.createElement('th');
+        th.setAttribute('scope', 'col');
+        th.append(...inline(doc, c));
+        hr.appendChild(th);
+      }
+      thead.appendChild(hr);
+      const tbody = doc.createElement('tbody');
+      i += 2; // the header and the alignment row
+      for (; i < lines.length; i++) {
+        const cells = lines[i].trim() ? tableCells(lines[i]) : null;
+        if (!cells) break;
+        const tr = doc.createElement('tr');
+        // Ragged rows: padded with empty cells, or cut, to the header width.
+        for (let k = 0; k < width; k++) {
+          const td = doc.createElement('td');
+          td.append(...inline(doc, cells[k] ?? ''));
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
+      i--; // the line that ended the table is read again by the loop
+      table.append(thead, tbody);
+      const wrap = doc.createElement('div');
+      wrap.className = 'md-table';
+      wrap.appendChild(table);
+      root.appendChild(wrap);
+    } else if ((m = HEADING.exec(line))) {
       close();
       const level = Math.min(m[1].length, 4);
       const hd = doc.createElement(`h${level}`);

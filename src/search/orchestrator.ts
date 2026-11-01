@@ -3,13 +3,12 @@
 // scored by local rules, and the best listings get an AI report when a key is present.
 // Listing text is untrusted: it is only forwarded as data here, never put in a prompt by this file.
 import type { AiClient } from '../ai/client';
-import { MAX_CV_CHARS, MAX_OFFER_CHARS } from '../ai/untrusted';
 import type { SearchSceneEvent } from '../scene/searchEvents';
 import { AiError, type AiErrorKind, type Lang } from '../types';
 import type { runEngineSearch } from './engineClient';
-import { MAX_PASTE_CHARS, parsePastedResults, parseSingleOffer } from './parsePaste';
+import { MAX_PASTE_CHARS, PASTE_MAX_TOKENS, parsePastedResults, parseSingleOffer } from './parsePaste';
 import type { EngineEvent } from './protocol';
-import { buildReport } from './report';
+import { buildReport, estimateReportCostEur } from './report';
 import { dedupe, scoreListing } from './rules';
 import type { LinkSource } from './sources';
 import type { Listing, ScoredListing, SearchProfile } from './types';
@@ -44,9 +43,8 @@ export interface SearchResult {
 
 const DEFAULT_MIN_STEP_MS = 600;
 const REPORT_CONCURRENCY = 2;
-/** Upper bounds used by the cost estimate. */
-const PASTE_OUT_TOKENS = 1500;
-const REPORT_OUT_TOKENS = 2500;
+/** A pasted page normally yields about this many output tokens. */
+const PASTE_TYPICAL_OUT_TOKENS = 1500;
 
 /** Default pause: a real timer that resolves early when the signal aborts. */
 function realSleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -268,17 +266,29 @@ export async function runSearch(
 }
 
 /**
- * Upper bound of what a search can cost in the API (local parsing and rules are free).
- * `listings` does not drive the estimate: scoring is local and free, and the number of reports is given by `reports`.
+ * Cost of a search in the API (local parsing and rules are free). `listings` does not drive the
+ * estimate: scoring is local, the number of reports is given by `reports`.
+ * `max` is a genuine ceiling (one paste = one request of PASTE_MAX_TOKENS, one report = the worst
+ * case of estimateReportCostEur); `typical` is what a normal run costs.
  */
+export function estimateSearchCostRangeEur(
+  client: AiClient,
+  p: { pasteSources: number; listings: number; reports: number; cvChars?: number },
+): { typical: number; max: number } {
+  const count = (n: number): number => (Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
+  const pastes = count(p.pasteSources);
+  const reports = count(p.reports);
+  const one = reports > 0 ? estimateReportCostEur(client, p.cvChars) : { typical: 0, max: 0 };
+  return {
+    typical: pastes * client.estimateCostEur(MAX_PASTE_CHARS, PASTE_TYPICAL_OUT_TOKENS) + reports * one.typical,
+    max: pastes * client.estimateCostEur(MAX_PASTE_CHARS, PASTE_MAX_TOKENS) + reports * one.max,
+  };
+}
+
+/** The ceiling of estimateSearchCostRangeEur. */
 export function estimateSearchCostEur(
   client: AiClient,
-  p: { pasteSources: number; listings: number; reports: number },
+  p: { pasteSources: number; listings: number; reports: number; cvChars?: number },
 ): number {
-  const count = (n: number): number => (Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
-  const paste = count(p.pasteSources) * client.estimateCostEur(MAX_PASTE_CHARS, PASTE_OUT_TOKENS);
-  // Each report reads a capped CV and a capped listing; its answer is bounded by REPORT_OUT_TOKENS
-  // (a report is far shorter than the rewrite ceiling, which rewriteBudget would give for a long CV).
-  const reports = count(p.reports) * client.estimateCostEur(MAX_CV_CHARS + MAX_OFFER_CHARS, REPORT_OUT_TOKENS);
-  return paste + reports;
+  return estimateSearchCostRangeEur(client, p).max;
 }

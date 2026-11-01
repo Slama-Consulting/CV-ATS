@@ -1,10 +1,10 @@
 // A job-application dossier: the tailored CV and the cover letter, written in parallel.
 import type { AiClient } from '../ai/client';
-import { rewriteBudget } from '../ai/rewriter';
+import { GUARD_MAX_ASKS, rewriteBudget, truncationRetryBudget } from '../ai/rewriter';
 import { MAX_CV_CHARS, MAX_OFFER_CHARS } from '../ai/untrusted';
 import type { Listing } from '../search/types';
 import { AiError, type AiErrorKind, type ExtractedDoc, type Lang } from '../types';
-import { writeLetter, type LetterInputs } from './letter';
+import { MAX_CALLS as LETTER_MAX_CALLS, MAX_INPUT_CHARS as LETTER_INPUT_CHARS, writeLetter, type LetterInputs } from './letter';
 import { tailorCv } from './tailor';
 
 export interface Dossier {
@@ -44,20 +44,41 @@ export async function buildDossier(
   return out;
 }
 
-const LETTER_OUT_TOKENS = 700;
+const LETTER_TYPICAL_OUT_TOKENS = 700;
 const PROMPT_OVERHEAD_CHARS = 3000;
 
+function whole(n: number): number {
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
 /**
- * Estimated cost of `count` dossiers, an UPPER bound on the sizes: per offer one tailored CV
- * (output sized like a rewrite) and one letter (about 700 tokens out), each reading the capped
- * CV and the capped listing. Retries (no-invention, truncation) are not counted.
- * `cvChars` is the real CV length when known (capped); zero for no offer.
+ * Cost of `count` dossiers: per offer one tailored CV and one letter, each reading the capped CV
+ * and the capped listing. `typical` is two normal calls (a CV about as long as the original, a
+ * letter of about 700 tokens). `max` is the real ceiling: the CV rewrite asks the model up to
+ * GUARD_MAX_ASKS times (no-invention retry), the letter up to its MAX_CALLS requests, and every
+ * request may carry the 1.5x truncation budget. `cvChars` is the real CV length when known.
+ * Zero for no offer.
  */
-export function estimateDossierCostEur(client: AiClient, count: number, cvChars: number = MAX_CV_CHARS): number {
-  const n = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
-  if (n === 0) return 0;
-  const cv = Number.isFinite(cvChars) && cvChars > 0 ? Math.min(cvChars, MAX_CV_CHARS) : MAX_CV_CHARS;
+export function estimateDossierCostRangeEur(
+  client: AiClient,
+  count: number,
+  cvChars: number = MAX_CV_CHARS,
+): { typical: number; max: number } {
+  const n = whole(count);
+  if (n === 0) return { typical: 0, max: 0 };
+  const cv = Number.isFinite(cvChars) && cvChars > 0 ? Math.min(Math.floor(cvChars), MAX_CV_CHARS) : MAX_CV_CHARS;
   const input = cv + MAX_OFFER_CHARS + PROMPT_OVERHEAD_CHARS;
-  const perOffer = client.estimateCostEur(input, rewriteBudget(cv)) + client.estimateCostEur(input, LETTER_OUT_TOKENS);
-  return n * perOffer;
+  const budget = rewriteBudget(cv);
+  const bigger = truncationRetryBudget(budget);
+  const cvAsks = GUARD_MAX_ASKS * 2; // each ask: the first request, then the truncation retry
+  const typical = client.estimateCostEur(input, Math.ceil(cv / 2)) + client.estimateCostEur(input + 2 * LETTER_INPUT_CHARS, LETTER_TYPICAL_OUT_TOKENS);
+  const max =
+    client.estimateCostEur(cvAsks * input, GUARD_MAX_ASKS * (budget + bigger)) +
+    client.estimateCostEur(LETTER_MAX_CALLS * (input + 2 * LETTER_INPUT_CHARS), LETTER_MAX_CALLS * bigger);
+  return { typical: n * typical, max: n * max };
+}
+
+/** The ceiling of estimateDossierCostRangeEur. */
+export function estimateDossierCostEur(client: AiClient, count: number, cvChars: number = MAX_CV_CHARS): number {
+  return estimateDossierCostRangeEur(client, count, cvChars).max;
 }

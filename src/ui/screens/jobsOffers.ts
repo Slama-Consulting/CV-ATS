@@ -6,7 +6,7 @@
 // Row ids are never put in selectors: rows are found through Maps and dataset.
 import { getLang, t } from '../../i18n';
 import type { Decision, Listing, ScoredListing } from '../../search/types';
-import type { AiErrorKind, Lang } from '../../types';
+import type { AiErrorKind } from '../../types';
 import { h } from '../dom';
 import { renderMarkdown } from '../markdown';
 import type { AppState, JobsState, OffersSort, ScreenView } from '../state';
@@ -17,6 +17,17 @@ const SORTS: readonly OffersSort[] = ['score', 'rate', 'date'];
 export const LOW_SCORE = 4.0;
 const SOURCE_ERROR_REASONS = ['blocked', 'changed', 'timeout', 'forbidden', 'parse_failed'];
 const DAY_MS = 86_400_000;
+/** Calendar day number in LOCAL time: a date-only string is that very day, not a UTC midnight. */
+function localDay(value: string | number): number | undefined {
+  if (typeof value === 'string') {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+    if (m) return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / DAY_MS;
+  }
+  const ms = typeof value === 'number' ? value : Date.parse(value);
+  if (!Number.isFinite(ms)) return undefined;
+  const d = new Date(ms);
+  return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY_MS;
+}
 
 export interface JobsOffersActions {
   hasKey(): boolean;
@@ -60,12 +71,14 @@ function dateKey(l: Listing): number {
   return Number.isFinite(ms) ? ms : Number.NEGATIVE_INFINITY;
 }
 
-/** A new array: score descending, rate descending (top of the range) or most recent first; ties by score, then title, then id. */
-export function sortListings(list: readonly ScoredListing[], mode: OffersSort, lang: Lang): ScoredListing[] {
+/**
+ * A new array: score descending, rate descending (top of the range) or most recent first; ties by
+ * score, then title, then id, compared by code unit like the orchestrator (the same order everywhere).
+ */
+export function sortListings(list: readonly ScoredListing[], mode: OffersSort): ScoredListing[] {
+  const cmpText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
   const byScore = (a: ScoredListing, b: ScoredListing): number =>
-    b.rule.score - a.rule.score ||
-    a.listing.title.localeCompare(b.listing.title, lang) ||
-    (a.listing.id < b.listing.id ? -1 : a.listing.id > b.listing.id ? 1 : 0);
+    b.rule.score - a.rule.score || cmpText(a.listing.title, b.listing.title) || cmpText(a.listing.id, b.listing.id);
   const cmp = (a: ScoredListing, b: ScoredListing): number => {
     if (mode === 'rate') {
       const ka = rateKey(a.listing);
@@ -120,9 +133,10 @@ function remoteText(l: Listing): string {
 
 /** Nothing for an unreadable or future date. */
 function ageText(l: Listing, now: number): string | undefined {
-  const ms = l.postedAt ? Date.parse(l.postedAt) : Number.NaN;
-  if (!Number.isFinite(ms) || !Number.isFinite(now)) return undefined;
-  const days = Math.floor((now - ms) / DAY_MS);
+  const posted = l.postedAt ? localDay(l.postedAt) : undefined;
+  const today = localDay(now);
+  if (posted === undefined || today === undefined) return undefined;
+  const days = today - posted;
   if (days < 0) return undefined;
   if (days === 0) return t('ui.jobs.offers.age.today');
   if (days === 1) return t('ui.jobs.offers.age.yesterday');
@@ -143,7 +157,6 @@ function httpsUrl(url: string | undefined): string | undefined {
 export function renderJobsOffers(state: AppState, actions: JobsOffersActions): JobsOffersView {
   const j: JobsState = state.jobs!;
   const ui = j.offersUi;
-  const lang = getLang();
   const listings = j.listings;
   const byId = new Map(listings.map((s) => [s.listing.id, s] as const));
 
@@ -187,7 +200,7 @@ export function renderJobsOffers(state: AppState, actions: JobsOffersActions): J
   const summary = h(
     'p',
     { id: 'jobs-offers-summary', class: 'offers-summary' },
-    [t('ui.jobs.offers.count', { n: listings.length }), ...DECISIONS.map((d, i) => t('ui.jobs.offers.summaryItem', { label: t(`ui.jobs.offers.decision.${d}`), n: counts[i]! }))].join(' · '),
+    [t('ui.jobs.offers.count', { n: listings.length }), ...DECISIONS.map((d, i) => t('ui.jobs.offers.summaryItem', { label: t(`search.decision.${d}`), n: counts[i]! }))].join(' · '),
   );
 
   const filterBoxes = DECISIONS.map((d) => {
@@ -202,7 +215,7 @@ export function renderJobsOffers(state: AppState, actions: JobsOffersActions): J
         refreshBar();
       },
     });
-    return { d, input, row: h('div', { class: 'check' }, input, h('label', { for: id }, t(`ui.jobs.offers.decision.${d}`))) };
+    return { d, input, row: h('div', { class: 'check' }, input, h('label', { for: id }, t(`search.decision.${d}`))) };
   });
   const filter = h(
     'fieldset',
@@ -245,6 +258,8 @@ export function renderJobsOffers(state: AppState, actions: JobsOffersActions): J
     const s = byId.get(id);
     if (!row || !s) return;
     const { region } = row;
+    // The focused button (Generate) is replaced below: focus must not fall back to the page.
+    const hadFocus = region.contains(document.activeElement);
     const open = ui.expanded.includes(id);
     const pending = actions.isPending(id);
     if (pending) region.setAttribute('aria-busy', 'true');
@@ -256,10 +271,12 @@ export function renderJobsOffers(state: AppState, actions: JobsOffersActions): J
     }
     if (s.report) {
       region.replaceChildren(renderMarkdown(s.report));
+      if (hadFocus) region.focus();
       return;
     }
     if (!actions.hasKey()) {
       region.replaceChildren(h('p', { class: 'hint' }, t('ui.jobs.offers.report.needKey')));
+      if (hadFocus) region.focus();
       return;
     }
     const error = actions.reportError(id);
@@ -277,6 +294,8 @@ export function renderJobsOffers(state: AppState, actions: JobsOffersActions): J
     );
     region.replaceChildren(generate, pending ? h('p', { class: 'hint', role: 'status' }, t('ui.jobs.offers.report.pending')) : cost);
     if (error) region.append(h('p', { class: 'form-error offer__report-error', role: 'alert' }, t(`ui.key.error.${error}`)));
+    // Pending: the button is disabled, so the region keeps the focus; after an error the new button gets it back.
+    if (hadFocus) (pending ? region : generate).focus();
   }
 
   function renderRow(s: ScoredListing): HTMLLIElement {
@@ -295,12 +314,15 @@ export function renderJobsOffers(state: AppState, actions: JobsOffersActions): J
         refreshBar();
       },
     });
-    const meta = [l.company, l.via ? t('ui.jobs.offers.via', { name: l.via }) : undefined, actions.sourceName(l.sourceId), rateText(l), remoteText(l), ageText(l, actions.now())].filter(
+    // An "unknown" fact already said by a rule reason is shown once (in the reasons).
+    const rateKnown = s.rule.reasons.includes('search.reason.rateUnknown') ? undefined : rateText(l);
+    const remoteKnown = s.rule.reasons.includes('search.reason.remoteUnknown') ? undefined : remoteText(l);
+    const meta = [l.company, l.via ? t('ui.jobs.offers.via', { name: l.via }) : undefined, actions.sourceName(l.sourceId), rateKnown, remoteKnown, ageText(l, actions.now())].filter(
       (x): x is string => !!x,
     );
     const link = httpsUrl(l.url);
     const toggle = h('button', { type: 'button', class: 'btn btn--link offer__toggle', 'aria-controls': regionId, 'aria-expanded': 'false' });
-    const region = h('div', { id: regionId, class: 'offer__report', hidden: true });
+    const region = h('div', { id: regionId, class: 'offer__report', tabindex: -1, hidden: true });
     const syncToggle = (): void => {
       const open = ui.expanded.includes(l.id);
       toggle.setAttribute('aria-expanded', String(open));
@@ -319,7 +341,7 @@ export function renderJobsOffers(state: AppState, actions: JobsOffersActions): J
       h(
         'p',
         { class: 'offer__line' },
-        h('span', { class: `pill offer__pill pill--${decision}` }, t(`ui.jobs.offers.decision.${decision}`)),
+        h('span', { class: `pill offer__pill pill--${decision}` }, t(`search.decision.${decision}`)),
         ' ',
         h('span', { class: 'offer__score' }, t('ui.jobs.offers.score', { score: numberFormat({ minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(s.rule.score) })),
       ),
@@ -342,7 +364,6 @@ export function renderJobsOffers(state: AppState, actions: JobsOffersActions): J
     const visible = sortListings(
       listings.filter((s) => ui.decisions.includes(decisionOf(s))),
       ui.sort,
-      lang,
     );
     rows = new Map();
     list.replaceChildren(...visible.map(renderRow));

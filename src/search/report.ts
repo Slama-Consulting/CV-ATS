@@ -1,7 +1,7 @@
 // Evaluation report of one job listing (blocks A to G, after career-ops/modes/oferta.md).
 // No web access: parts that need research carry the "not evaluated" line.
 import type { AiClient } from '../ai/client';
-import { guardRewrite, markdownAsk } from '../ai/rewriter';
+import { GUARD_MAX_ASKS, guardRewrite, markdownAsk, rewriteBudget, truncationRetryBudget } from '../ai/rewriter';
 import { MAX_CV_CHARS, MAX_OFFER_CHARS, capAtLine, fenceUntrusted } from '../ai/untrusted';
 import { findInventions, redactInventions } from '../core/invention';
 import { tFor } from '../i18n';
@@ -9,6 +9,29 @@ import { AiError, type Lang } from '../types';
 import type { Listing, RuleScore, SearchProfile } from './types';
 
 export const REPORT_SECTIONS = ['A', 'B', 'C', 'D', 'E', 'F', 'G'] as const;
+
+/** Each answer must carry the seven headings: one retry names the missing ones. */
+const SECTIONS_MAX_ASKS = 2;
+/** System prompt, listing facts and rule score sent with the capped CV and offer. */
+const REPORT_PROMPT_CHARS = 5000;
+/** A report is about this long (output tokens) when nothing goes wrong. */
+const REPORT_TYPICAL_OUT_TOKENS = 2500;
+
+/**
+ * Cost of ONE report. `typical` is a single normal call; `max` is the real ceiling of buildReport:
+ * the sections check may ask twice, the invention guard may ask twice more, and every ask may be
+ * sent again with the 1.5x budget after a truncated reply.
+ */
+export function estimateReportCostEur(client: AiClient, cvChars: number = MAX_CV_CHARS): { typical: number; max: number } {
+  const cv = Number.isFinite(cvChars) && cvChars > 0 ? Math.min(Math.floor(cvChars), MAX_CV_CHARS) : MAX_CV_CHARS;
+  const input = cv + MAX_OFFER_CHARS + REPORT_PROMPT_CHARS;
+  const budget = rewriteBudget(cv);
+  const asks = SECTIONS_MAX_ASKS * GUARD_MAX_ASKS;
+  return {
+    typical: client.estimateCostEur(input, REPORT_TYPICAL_OUT_TOKENS),
+    max: client.estimateCostEur(asks * 2 * input, asks * (budget + truncationRetryBudget(budget))),
+  };
+}
 
 const DEFAULT_PROFILE_LINE = {
   fr: 'Profil du candidat : développeur Android freelance.',
@@ -170,7 +193,7 @@ export async function buildReport(
     redactSkills: (out) => out,
   });
   const head = tFor(lang, 'search.report.ruleScore', {
-    score: String(rule.score),
+    score: lang === 'fr' ? String(rule.score).replace('.', ',') : String(rule.score),
     decision: tFor(lang, `search.decision.${rule.decision}`),
   });
   return `${head}\n\n${body}`;

@@ -245,6 +245,9 @@ function fencedList(tag: string, items: string[]): string {
  * naming what was invented (facts and unsupported offer skills), then local
  * redaction of whatever remains, so the returned Markdown never carries them.
  */
+/** guardRewrite asks the model at most this many times (the first answer, then one retry naming the inventions). */
+export const GUARD_MAX_ASKS = 2;
+
 export async function guardRewrite(g: GuardSteps): Promise<string> {
   const fr = g.outLang === 'fr';
   const report = g.subject === 'report';

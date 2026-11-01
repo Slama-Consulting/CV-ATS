@@ -110,3 +110,91 @@ describe('performance', () => {
     expect(out.textContent?.length).toBeGreaterThan(0);
   });
 });
+
+describe('pipe tables', () => {
+  const TABLE_TAGS = new Set(['DIV', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD', 'P', 'STRONG', 'EM', 'MARK', 'BR']);
+  function assertSafeTable(root: HTMLElement): void {
+    for (const el of Array.from(root.querySelectorAll('*'))) {
+      expect(TABLE_TAGS.has(el.tagName), `unexpected <${el.tagName}>`).toBe(true);
+      for (const a of Array.from(el.attributes)) {
+        expect(['class', 'scope'], `attribute ${a.name} on <${el.tagName}>`).toContain(a.name);
+      }
+    }
+  }
+  const rows = (el: HTMLElement) => Array.from(el.querySelectorAll('tbody tr')).map((tr) => Array.from(tr.children).map((c) => c.textContent));
+
+  it('renders a header, an alignment row (skipped) and body rows', () => {
+    const el = renderMarkdown('| Exigence | Niveau |\n| --- | :-: |\n| Kotlin | fort |\n| SQL | moyen |');
+    const table = el.querySelector('div.md-table > table')!;
+    expect(table).not.toBeNull();
+    expect(Array.from(table.querySelectorAll('thead th')).map((th) => [th.textContent, th.getAttribute('scope')])).toEqual([
+      ['Exigence', 'col'],
+      ['Niveau', 'col'],
+    ]);
+    expect(rows(el)).toEqual([
+      ['Kotlin', 'fort'],
+      ['SQL', 'moyen'],
+    ]);
+    expect(el.textContent).not.toContain('---');
+    assertSafeTable(el);
+  });
+
+  it('accepts rows without outer pipes, and keeps what surrounds the table', () => {
+    const el = renderMarkdown('Avant\n\na | b\n--|--\n1 | 2\n\nAprès');
+    expect(Array.from(el.children).map((c) => c.tagName)).toEqual(['P', 'DIV', 'P']);
+    expect(rows(el)).toEqual([['1', '2']]);
+  });
+
+  it('formats cells inline (bold, italic, placeholder)', () => {
+    const el = renderMarkdown('| a | b |\n|---|---|\n| **fort** | *moyen* [À COMPLÉTER : x] |');
+    expect(el.querySelector('td strong')!.textContent).toBe('fort');
+    expect(el.querySelector('td em')!.textContent).toBe('moyen');
+    expect(el.querySelector('td mark.md-todo')).not.toBeNull();
+  });
+
+  it('keeps hostile cells inert: no element, no anchor, the text stays literal', () => {
+    const el = renderMarkdown('| <img src=x onerror=alert(1)> | [x](javascript:alert(1)) |\n|---|---|\n| <script>alert(1)</script> | <b>y</b> |');
+    expect(el.querySelector('img, script, a, b')).toBeNull();
+    expect(Array.from(el.querySelectorAll('th')).map((c) => c.textContent)).toEqual(['<img src=x onerror=alert(1)>', 'x)']);
+    expect(rows(el)).toEqual([['<script>alert(1)</script>', '<b>y</b>']]);
+    assertSafeTable(el);
+  });
+
+  it('supports an escaped pipe inside a cell', () => {
+    const el = renderMarkdown('| a | b |\n|---|---|\n| x \\| y | z |');
+    expect(rows(el)).toEqual([['x | y', 'z']]);
+  });
+
+  it('pads short rows and cuts long ones to the header width', () => {
+    const el = renderMarkdown('| a | b | c |\n|---|---|---|\n| 1 |\n| 1 | 2 | 3 | 4 | 5 |');
+    expect(rows(el)).toEqual([
+      ['1', '', ''],
+      ['1', '2', '3'],
+    ]);
+  });
+
+  it('without an alignment row it is not a table, nor is a lone pipe or a mismatched rule', () => {
+    for (const md of ['| a | b |\n| 1 | 2 |', '|', '| a | b |\n|---|', '| a |\nsuite']) {
+      expect(renderMarkdown(md).querySelector('table'), md).toBeNull();
+    }
+    expect(renderMarkdown('| a | b |\n| 1 | 2 |').querySelector('p')!.textContent).toBe('| a | b || 1 | 2 |');
+  });
+
+  it('the table ends at the first line without a pipe or at a blank line', () => {
+    const el = renderMarkdown('| a | b |\n|---|---|\n| 1 | 2 |\nsuite sans barre\n\n| c | d |\n|---|---|\n| 3 | 4 |');
+    expect(el.querySelectorAll('table')).toHaveLength(2);
+    expect(Array.from(el.children).map((c) => c.tagName)).toEqual(['DIV', 'P', 'DIV']);
+    expect(el.children[1]!.textContent).toBe('suite sans barre');
+  });
+
+  it('a quoted line is left alone', () => {
+    const el = renderMarkdown('> a | b\n> --- | ---\n> 1 | 2');
+    expect(el.querySelector('table')).toBeNull();
+    expect(el.textContent).toContain('> a | b');
+  });
+
+  it('a table inside a report still has its headings around it', () => {
+    const el = renderMarkdown('## B. Correspondance\n\n| Exigence | Match |\n|---|---|\n| Kotlin | fort |\n\n## C. Niveau');
+    expect(Array.from(el.children).map((c) => c.tagName)).toEqual(['H2', 'DIV', 'H2']);
+  });
+});

@@ -9,7 +9,7 @@ vi.mock('../../src/search/report', async (orig) => {
   return { ...actual, buildReport: vi.fn() };
 });
 
-import { estimateSearchCostEur, runSearch, type OrchestratorDeps } from '../../src/search/orchestrator';
+import { estimateSearchCostEur, estimateSearchCostRangeEur, runSearch, type OrchestratorDeps } from '../../src/search/orchestrator';
 import { parsePastedResults } from '../../src/search/parsePaste';
 import { buildReport } from '../../src/search/report';
 import { defaultProfile } from '../../src/search/profile';
@@ -697,10 +697,29 @@ describe('estimateSearchCostEur', () => {
     expect(estimateSearchCostEur(client, { pasteSources: 0, listings: 0, reports: 0 })).toBe(0);
   });
 
-  it('adds one parse per paste source (60000 chars in, 1500 out) and one report each (capped CV + offer in, 2500 out)', () => {
-    expect(estimateSearchCostEur(client, { pasteSources: 2, listings: 0, reports: 0 })).toBe(2 * (60 + 1500));
-    expect(estimateSearchCostEur(client, { pasteSources: 0, listings: 0, reports: 3 })).toBe(3 * (38 + 2500));
-    expect(estimateSearchCostEur(client, { pasteSources: 2, listings: 9, reports: 3 })).toBe(2 * 1560 + 3 * 2538);
+  // Fake pricing: input chars / 1000 + output tokens. One report, capped CV (30000) and offer (8000):
+  // max = 8 requests of 43000 chars in, 4 asks of (16000 + 16000) tokens out; typical = 1 request, 2500 out.
+  const REPORT_MAX = (8 * 43000) / 1000 + 4 * 32000;
+  const REPORT_TYPICAL = 43 + 2500;
+
+  it('the ceiling counts one paste request at its real max_tokens (8000) and the worst path of each report', () => {
+    expect(estimateSearchCostEur(client, { pasteSources: 2, listings: 0, reports: 0 })).toBe(2 * (60 + 8000));
+    expect(estimateSearchCostEur(client, { pasteSources: 0, listings: 0, reports: 3 })).toBe(3 * REPORT_MAX);
+    expect(estimateSearchCostEur(client, { pasteSources: 2, listings: 9, reports: 3 })).toBe(2 * 8060 + 3 * REPORT_MAX);
+  });
+
+  it('the range also gives the typical cost (1500 tokens per paste, one normal call per report), below the ceiling', () => {
+    expect(estimateSearchCostRangeEur(client, { pasteSources: 2, listings: 9, reports: 3 })).toEqual({
+      typical: 2 * (60 + 1500) + 3 * REPORT_TYPICAL,
+      max: 2 * 8060 + 3 * REPORT_MAX,
+    });
+  });
+
+  it('a shorter CV lowers the report part of both numbers', () => {
+    const full = estimateSearchCostRangeEur(client, { pasteSources: 0, listings: 0, reports: 1 });
+    const short = estimateSearchCostRangeEur(client, { pasteSources: 0, listings: 0, reports: 1, cvChars: 3000 });
+    expect(short.max).toBeLessThan(full.max);
+    expect(short.typical).toBeLessThan(full.typical);
   });
 
   it('is monotonic in each parameter', () => {

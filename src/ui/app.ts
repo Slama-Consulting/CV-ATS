@@ -11,10 +11,10 @@ import { getLang, setLang, t } from '../i18n';
 import { runPipeline, type PipelineEvent } from '../pipeline/pipeline';
 import { setSourceLabelResolver, type SearchSceneEvent } from '../scene/searchEvents';
 import { detectEngine, runEngineSearch, type EngineInfo } from '../search/engineClient';
-import { estimateDossierCostEur } from '../dossier/dossier';
-import { estimateSearchCostEur, runSearch, type SearchResult } from '../search/orchestrator';
+import { estimateDossierCostRangeEur } from '../dossier/dossier';
+import { estimateSearchCostRangeEur, runSearch, type SearchResult } from '../search/orchestrator';
 import { loadProfile, saveProfile, validateProfile } from '../search/profile';
-import { buildReport } from '../search/report';
+import { buildReport, estimateReportCostEur } from '../search/report';
 import { DEFAULT_SOURCES, loadCustomSources, saveCustomSources, type LinkSource } from '../search/sources';
 import { saveSearch, type SavedSearch } from '../search/store';
 import { estimateTitlesCostEur, suggestTitles, suggestTitlesWithAi } from '../search/titles';
@@ -786,8 +786,8 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     const client = getClient();
     const j = state.jobs;
     if (!client || !j) return t('ui.jobs.cost.free');
-    const eur = estimateSearchCostEur(client, { pasteSources: pasteSourceCount(j), listings: 0, reports: j.profile.maxReports });
-    return t('ui.jobs.cost.estimate', { cost: formatEur(eur, getLang()) });
+    const r = estimateSearchCostRangeEur(client, { pasteSources: pasteSourceCount(j), listings: 0, reports: j.profile.maxReports, cvChars: j.cvText.length });
+    return t('ui.jobs.cost.estimate', { typical: formatEur(r.typical, getLang()), max: formatEur(r.max, getLang()) });
   }
 
   function setResolver(token: number, catalogue: readonly LinkSource[]): void {
@@ -950,14 +950,14 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
       reportCost: () => {
         const client = getClient();
         if (!client) return '';
-        const eur = estimateSearchCostEur(client, { pasteSources: 0, listings: 0, reports: 1 });
-        return t('ui.jobs.offers.report.cost', { cost: formatEur(eur, getLang()) });
+        const r = estimateReportCostEur(client, state.jobs?.cvText.length);
+        return t('ui.jobs.offers.report.cost', { typical: formatEur(r.typical, getLang()), max: formatEur(r.max, getLang()) });
       },
       dossierCost: (n) => {
         const client = getClient();
         if (!client) return '';
-        const eur = estimateDossierCostEur(client, n, state.jobs?.cvText.length);
-        return t('ui.jobs.offers.dossierCost', { cost: formatEur(eur, getLang()), n });
+        const r = estimateDossierCostRangeEur(client, n, state.jobs?.cvText.length);
+        return t('ui.jobs.offers.dossierCost', { typical: formatEur(r.typical, getLang()), max: formatEur(r.max, getLang()), n });
       },
       isPending: (id) => reportAbort.has(id),
       reportError: (id) => reportErrors.get(id),

@@ -6,6 +6,8 @@ import { AiError } from '../types';
 import type { Contract, Listing, RemoteMode } from './types';
 
 export const MAX_PASTE_CHARS = 60000;
+/** max_tokens of the one request that reads a pasted page. */
+export const PASTE_MAX_TOKENS = 8000;
 
 const MAX_OFFERS = 100;
 const MAX_TITLE_CHARS = 200;
@@ -191,7 +193,7 @@ export async function parsePastedResults(
     system: SYSTEM,
     user: fenceUntrusted('pasted_text', capped),
     schemaName: 'pasted_offers',
-    maxTokens: 8000,
+    maxTokens: PASTE_MAX_TOKENS,
     signal,
   });
   const data = parseJsonObject(raw);

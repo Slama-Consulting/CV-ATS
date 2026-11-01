@@ -17,9 +17,9 @@ export interface LetterInputs {
 
 export const MIN_LETTER_WORDS = 350;
 export const MAX_LETTER_WORDS = 420;
-const MAX_INPUT_CHARS = 600;
+export const MAX_INPUT_CHARS = 600;
 /** Hard ceiling of model requests for one letter (length check and opener included). */
-const MAX_CALLS = 3;
+export const MAX_CALLS = 3;
 const HEADER_LINES = 10;
 
 class BudgetExceeded extends Error {}
