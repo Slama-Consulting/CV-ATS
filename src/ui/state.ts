@@ -1,7 +1,7 @@
 import type { ScoreResult } from '../core/score';
 import type { AiErrorKind, ExtractedDoc, Finding, Lang, Offer } from '../types';
 
-export type Screen = 'input' | 'running' | 'results' | 'editor';
+export type Screen = 'input' | 'running' | 'results' | 'editor' | 'history';
 export type Tab = 'analyze' | 'model';
 
 /** A translatable message: re-rendered in the current language on every toggle. */

@@ -80,7 +80,10 @@ export function renderRunning(partial: boolean, onCancel?: () => void): RunningV
       });
       skip.addEventListener('click', () => done({}));
       panel.replaceChildren(form);
-      (inputs[0]?.input ?? send).focus();
+      // The scene fills the screen, so the form lands below the fold: bring it in view.
+      const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+      (inputs[0]?.input ?? send).focus({ preventScroll: true });
+      form.scrollIntoView?.({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
     });
   }
 

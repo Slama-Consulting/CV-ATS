@@ -14,7 +14,9 @@ import { focusHeading, h } from './dom';
 import { currentCvText, formatEur, loadCvFile, oversizeCv, resolveCvInput } from './cvInput';
 import { countPlaceholders, renderMarkdown } from './markdown';
 import { exportPdf } from './pdfExport';
+import { addEntry, clearHistory, historyEnabled, loadHistory, offerLabel, removeEntry, setHistoryEnabled } from './history';
 import { renderEditor } from './screens/editor';
+import { renderHistory } from './screens/history';
 import { renderInput, type InputView } from './screens/input';
 import { renderResults } from './screens/results';
 import { renderRunning, type RunningView } from './screens/running';
@@ -193,10 +195,16 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     ),
   );
   langGroup.append(...langButtons);
+  const historyBtn = h('button', { type: 'button', id: 'history-link', class: 'history-link', onclick: () => openHistory() });
   const header = h(
     'header',
     { class: 'app-header' },
-    h('div', { class: 'app-header__inner' }, h('p', { class: 'brand' }, h('span', { class: 'brand__mark', 'aria-hidden': 'true' }), brandName), langGroup),
+    h(
+      'div',
+      { class: 'app-header__inner' },
+      h('p', { class: 'brand' }, h('span', { class: 'brand__mark', 'aria-hidden': 'true' }), brandName),
+      h('div', { class: 'app-header__tools' }, historyBtn, langGroup),
+    ),
   );
   const main = h('main', { id: 'main', class: 'app-main', tabindex: -1 });
   const credit = h('p', {});
@@ -211,6 +219,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     document.title = t('app.title');
     skip.textContent = t('ui.skip');
     brandName.textContent = t('app.title');
+    historyBtn.textContent = t('ui.history.link');
     langGroup.setAttribute('aria-label', t('ui.lang.group'));
     for (const b of langButtons) {
       const l = b.dataset.lang as Lang;
@@ -237,11 +246,83 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     view?.destroy?.();
     state.screen = screen;
     view = build(screen);
+    historyBtn.disabled = screen === 'running';
     main.replaceChildren(view.el);
     if (focus) focusHeading(view.heading);
   }
 
+  // --- History (this browser only) ---
+  const storage = () => deps.storage();
+  /** Where "Back" returns to. */
+  let cameFrom: Screen = 'input';
+
+  function openHistory(): void {
+    // A paid run in progress is never interrupted by a stray click.
+    if (historyBtn.disabled) return;
+    if (state.screen !== 'history') cameFrom = state.screen;
+    show('history');
+  }
+
+  function saveToHistory(run: RunState): void {
+    if (!run.result || !historyEnabled(storage)) return;
+    addEntry(storage, {
+      id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      at: Date.now(),
+      offer: offerLabel(run.offer),
+      lang: run.offer.lang,
+      hasKey: run.hasKey,
+      titleOnly: run.titleOnly,
+      before: run.result.before,
+      score: run.result.score,
+      findings: run.findings,
+      missingLabels: run.missingLabels,
+      cv: run.result.cv,
+    });
+  }
+
+  function openEntry(id: string): void {
+    const e = loadHistory(storage).find((x) => x.id === id);
+    if (!e) return;
+    state.run = {
+      // The original CV is not kept: results and editor only need the rewritten one.
+      cv: { text: '', pages: 0, hasText: false },
+      offer: { text: '', title: e.offer, lang: e.lang },
+      hasKey: e.hasKey,
+      titleOnly: e.titleOnly,
+      degraded: false,
+      missingLabels: e.missingLabels,
+      findings: e.findings,
+      roomErrors: [],
+      result: { score: e.score, before: e.before, cv: e.cv },
+    };
+    state.editorText = e.cv;
+    show('results');
+  }
+
+  function buildHistory(): ScreenView {
+    const refresh = () => show('history', false);
+    return renderHistory(loadHistory(storage), historyEnabled(storage), {
+      open: openEntry,
+      remove: (id) => {
+        removeEntry(storage, id);
+        refresh();
+      },
+      clearAll: () => {
+        if (deps.confirm(t('ui.history.clearConfirm'))) {
+          clearHistory(storage);
+          refresh();
+        }
+      },
+      setEnabled: (on) => {
+        setHistoryEnabled(storage, on);
+        refresh();
+      },
+      back: () => show((cameFrom === 'results' || cameFrom === 'editor') && state.run?.result ? cameFrom : 'input'),
+    });
+  }
+
   function build(screen: Screen): ScreenView {
+    if (screen === 'history') return buildHistory();
     if (screen === 'input') return buildInput();
     if (screen === 'results') {
       return renderResults(state.run!, { download, edit: () => show('editor'), restart });
@@ -435,6 +516,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     runAbort = abort;
     view?.destroy?.();
     state.screen = 'running';
+    historyBtn.disabled = true;
     const v = renderRunning(!client, restart);
     view = v;
     main.replaceChildren(v.el);
@@ -465,7 +547,9 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
       if (e.type === 'finished') {
         run.result = { score: e.score, before: e.before, cv: e.cv };
         state.editorText = e.cv;
+        saveToHistory(run);
         v.showDone(() => show('results'));
+        historyBtn.disabled = false;
       }
     };
     const ask = (qs: Parameters<RunningView['askQuestions']>[0]) => (live() ? v.askQuestions(qs) : Promise.resolve({}));
