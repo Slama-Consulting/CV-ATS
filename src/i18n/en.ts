@@ -81,6 +81,7 @@ export const en: Record<string, string> = {
 
   // --- Application (screens) ---
   'app.honesty': 'These are opinions from language models, not a guarantee.',
+  'app.honestyPartial': 'These are local heuristics, not a guarantee.',
   'ui.skip': 'Skip to content',
   'ui.lang.group': 'Interface language',
   'ui.lang.fr': 'Français',
@@ -140,7 +141,7 @@ export const en: Record<string, string> = {
   'ui.key.noKey': 'No key: partial mode. ATS checks and keywords run in your browser and give a partial score; the AI reviewers and the CV rewrite need a key.',
 
   'ui.cost.free': 'Free: partial mode, nothing is sent.',
-  'ui.cost.estimate': 'Estimated cost: about {cost} per analysis, billed to your Anthropic account (an estimate, not a quote).',
+  'ui.cost.estimate': 'Estimated cost: up to ~{cost} per analysis (retries included), billed to your Anthropic account (an estimate, not a quote).',
   'ui.launch.full': 'Run the full analysis',
   'ui.launch.partial': 'Run in partial mode',
 
@@ -188,6 +189,7 @@ export const en: Record<string, string> = {
   'ui.results.noKeywords': 'Every keyword found in the posting is present in the CV.',
   'ui.results.download': 'Download PDF',
   'ui.results.edit': 'Edit the CV',
+  'ui.results.previewTitle': 'Your rewritten CV',
   'ui.results.restart': 'Start over',
 
   'ui.editor.title': 'Edit your CV',

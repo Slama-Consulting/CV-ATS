@@ -425,7 +425,8 @@ describe('results screen', () => {
     const h = mount();
     await fillAndRun(h);
     showResults(h);
-    expect(h.root.textContent).toMatch(/avis de modèles de langage, pas une garantie/);
+    // Partial run (no key, no model): the local-heuristics variant (M-2), still "pas une garantie".
+    expect($(h.root, '#honesty').textContent).toMatch(/pas une garantie/);
     const heading = $(h.root, '#results-heading');
     expect(document.activeElement).toBe(heading);
   });
@@ -939,5 +940,75 @@ describe('I-2: cancel a running analysis', () => {
     await flush();
     expect(h.root.querySelector('#analyze-form')).not.toBeNull();
     expect(h.pipeline).not.toHaveBeenCalled();
+  });
+});
+
+describe('M-2: honesty line matches what actually ran', () => {
+  it('partial mode: local heuristics, not language models', async () => {
+    const h = mount();
+    await fillAndRun(h);
+    showResults(h);
+    const line = $(h.root, '#honesty').textContent ?? '';
+    expect(line).toMatch(/heuristiques locales, pas une garantie/);
+    expect(line).not.toMatch(/modèles de langage/);
+    $<HTMLButtonElement>(h.root, '[data-lang="en"]').click();
+    expect($(h.root, '#honesty').textContent).toMatch(/local heuristics, not a guarantee/);
+  });
+
+  it('with a key: language models, not a guarantee', async () => {
+    const h = mount({ script: finishedScript(full(55), full(72), '# Jane') });
+    await fillAndRun(h, 'sk-ant-test');
+    showResults(h);
+    expect($(h.root, '#honesty').textContent).toMatch(/avis de modèles de langage, pas une garantie/);
+  });
+});
+
+describe('M-11: rewritten CV preview on the results screen', () => {
+  const CV = ['# Jane Doe', '## Expérience', '- <script>alert(1)</script> Développeuse [À COMPLÉTER : années] ans'].join('\n');
+
+  it('shows a read-only preview card with an Edit button when a CV was rewritten', async () => {
+    const h = mount({ script: finishedScript(full(55), full(72), CV) });
+    await fillAndRun(h, 'sk-ant-test');
+    showResults(h);
+    const card = $(h.root, '#cv-result');
+    const sheet = $(card, '.cv-sheet');
+    expect(sheet.querySelector('script')).toBeNull();
+    expect(sheet.textContent).toContain('<script>alert(1)</script>');
+    expect(sheet.querySelector('mark.md-todo')).not.toBeNull();
+    expect(sheet.querySelector('h1')?.getAttribute('aria-level')).toBe('2');
+    expect(card.querySelector('textarea, [contenteditable]')).toBeNull();
+    $<HTMLButtonElement>(card, '#preview-edit').click();
+    expect(h.root.querySelector('#cv-editor')).not.toBeNull();
+  });
+
+  it('no preview card without a rewritten CV', async () => {
+    const h = mount();
+    await fillAndRun(h);
+    showResults(h);
+    expect(h.root.querySelector('#cv-result')).toBeNull();
+  });
+});
+
+describe('M-8: the cost estimate counts the retries and says "up to"', () => {
+  it('counts the rewrite retry and the truncation retry, sized from the CV length', async () => {
+    const { estimateAnalysisCostEur } = await import('../../src/ui/app');
+    const seen: Array<[number, number]> = [];
+    const client = { ...fakeClient(), estimateCostEur: (c: number, o: number) => (seen.push([c, o]), 0) };
+    estimateAnalysisCostEur(client, 1500, 1000);
+    estimateAnalysisCostEur(client, 15000, 1000);
+    // 6 review calls x 1500 + questions 1000 + 2 rewrite passes x (4000 + 6000 after a truncation)
+    expect(seen[0][1]).toBe(6 * 1500 + 1000 + 2 * (4000 + 6000));
+    expect(seen[1][1]).toBeGreaterThan(seen[0][1]);
+    expect(seen[1][0]).toBeGreaterThan(seen[0][0]);
+  });
+
+  it('the cost line says "jusqu’à" / "up to"', () => {
+    const h = mount();
+    type($(h.root, '#cv-text'), CV_TEXT);
+    type($(h.root, '#offer-text'), OFFER_FR);
+    type($(h.root, '#api-key'), 'sk-ant-test');
+    expect($(h.root, '#cost').textContent).toMatch(/jusqu’à/);
+    $<HTMLButtonElement>(h.root, '[data-lang="en"]').click();
+    expect($(h.root, '#cost').textContent).toMatch(/up to/);
   });
 });

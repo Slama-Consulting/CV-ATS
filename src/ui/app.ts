@@ -2,6 +2,7 @@
 // Every external effect (client, pipeline, extraction, scene, print, confirm,
 // storage) goes through AppDeps so tests run with fakes, no network, no timers.
 import { createClient, type AiClient } from '../ai/client';
+import { rewriteBudget, truncationRetryBudget } from '../ai/rewriter';
 import { MAX_CV_CHARS, MAX_OFFER_CHARS } from '../ai/untrusted';
 import { extractDocument } from '../core/extract';
 import { compareKeywords } from '../core/keywords';
@@ -65,11 +66,27 @@ export function registerModelCvScreen(mount: ModelCvMount | undefined): void {
 export const KEY_STORAGE = 'cvpanel.apiKey';
 export const MIN_ROOM_MS = 1500;
 
-// Cost estimate: 3 review rooms + writer questions + rewrite + 3 re-check rooms,
-// each sending the capped CV and offer plus the prompt itself.
-const CALLS = 8;
+// Cost estimate, an UPPER bound shown as "up to": 3 review rooms + 3 re-check
+// rooms (1500 output tokens each) + the writer's questions (1000) + the rewrite,
+// which may be sent twice (the no-invention retry), each time possibly re-sent
+// once with a 1.5x budget after a truncated reply. Every call carries the capped
+// CV and offer plus the prompt itself.
+const REVIEW_CALLS = 6;
+const REVIEW_OUTPUT_TOKENS = 1500;
+const QUESTIONS_OUTPUT_TOKENS = 1000;
+const REWRITE_PASSES = 2;
 const PROMPT_OVERHEAD_CHARS = 3000;
-const OUTPUT_TOKENS = 6 * 1500 + 1000 + 4000;
+
+export function estimateAnalysisCostEur(client: AiClient, cvChars: number, offerChars: number): number {
+  const budget = rewriteBudget(cvChars);
+  const rewriteCalls = REWRITE_PASSES * 2;
+  const calls = REVIEW_CALLS + 1 + rewriteCalls;
+  const output =
+    REVIEW_CALLS * REVIEW_OUTPUT_TOKENS +
+    QUESTIONS_OUTPUT_TOKENS +
+    REWRITE_PASSES * (budget + truncationRetryBudget(budget));
+  return client.estimateCostEur(calls * (cvChars + offerChars + PROMPT_OVERHEAD_CHARS), output);
+}
 const TITLE_MAX_CHARS = 80;
 const TITLE_MAX_WORDS = 8;
 // A pasted link, with or without a scheme: "https://…", "www.…", or a bare domain
@@ -316,7 +333,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     if (!client) return t('ui.cost.free');
     const cvChars = Math.min(currentCvText(state.cvFile, state.cvText).length, MAX_CV_CHARS);
     const offerChars = Math.min(state.offerText.trim().length, MAX_OFFER_CHARS);
-    const eur = client.estimateCostEur(CALLS * (cvChars + offerChars + PROMPT_OVERHEAD_CHARS), OUTPUT_TOKENS);
+    const eur = estimateAnalysisCostEur(client, cvChars, offerChars);
     return t('ui.cost.estimate', { cost: formatEur(eur, getLang()) });
   }
 

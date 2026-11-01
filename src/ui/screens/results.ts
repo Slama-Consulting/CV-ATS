@@ -1,9 +1,11 @@
-// Results screen: before/after gauges, honesty notice, worst findings, missing
-// keyword chips, writer status and actions. Quotes, problems and labels come
-// from the CV, the offer or the model: textContent only.
+// Results screen: before/after gauges, honesty notice, the rewritten CV (read-only
+// preview), worst findings, missing keyword chips, writer status and actions.
+// Quotes, problems, labels and the CV come from the CV, the offer or the model:
+// textContent only (the CV goes through the safe Markdown renderer).
 import type { ScoreResult } from '../../core/score';
 import { t } from '../../i18n';
 import { h } from '../dom';
+import { nestUnderPageHeading, renderMarkdown } from '../markdown';
 import type { RunState, ScreenView } from '../state';
 
 export interface ResultsActions {
@@ -64,8 +66,27 @@ export function renderResults(run: RunState, actions: ResultsActions): ScreenVie
     hasCv && res.score.kind !== res.before.kind
       ? h('p', { id: 'not-comparable', class: 'note note--warn' }, t('ui.results.notComparable'))
       : null,
-    h('p', { id: 'honesty', class: 'note note--info honesty' }, t('app.honesty')),
+    // No model ran without a key: say so instead of "opinions of language models".
+    h('p', { id: 'honesty', class: 'note note--info honesty' }, t(run.hasKey ? 'app.honesty' : 'app.honestyPartial')),
   );
+
+  const preview = hasCv
+    ? h(
+        'section',
+        { id: 'cv-result', class: 'card cv-result', 'aria-labelledby': 'cv-result-title' },
+        h(
+          'div',
+          { class: 'cv-result__head' },
+          h('h2', { id: 'cv-result-title', class: 'card__title' }, t('ui.results.previewTitle')),
+          h('button', { id: 'preview-edit', type: 'button', class: 'btn btn--ghost', onclick: () => actions.edit() }, t('ui.results.edit')),
+        ),
+        h(
+          'div',
+          { class: 'cv-sheet cv-result__sheet', role: 'region', 'aria-label': t('ui.results.previewTitle'), tabindex: 0 },
+          nestUnderPageHeading(renderMarkdown(res.cv)),
+        ),
+      )
+    : null;
 
   const notes = h('div', { class: 'notes' });
   if (run.titleOnly) notes.append(h('p', { class: 'note note--warn' }, t('ui.results.titleOnly')));
@@ -136,6 +157,7 @@ export function renderResults(run: RunState, actions: ResultsActions): ScreenVie
     h('div', { class: 'screen__head' }, heading),
     scoreCard,
     notes,
+    preview,
     h('div', { class: 'results-grid' }, findings, keywords),
     actionsBar,
   );

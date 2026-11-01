@@ -81,6 +81,7 @@ export const fr: Record<string, string> = {
 
   // --- Application (écrans) ---
   'app.honesty': 'Ce sont des avis de modèles de langage, pas une garantie.',
+  'app.honestyPartial': 'Ce sont des heuristiques locales, pas une garantie.',
   'ui.skip': 'Aller au contenu',
   'ui.lang.group': "Langue de l'interface",
   'ui.lang.fr': 'Français',
@@ -140,7 +141,7 @@ export const fr: Record<string, string> = {
   'ui.key.noKey': 'Sans clé : mode partiel. Les contrôles ATS et les mots-clés tournent dans votre navigateur et donnent un score partiel ; les relecteurs IA et la réécriture du CV demandent une clé.',
 
   'ui.cost.free': 'Gratuit : mode partiel, rien n’est envoyé.',
-  'ui.cost.estimate': 'Coût estimé : environ {cost} par analyse, facturé sur votre compte Anthropic (estimation, pas un devis).',
+  'ui.cost.estimate': 'Coût estimé : jusqu’à ~{cost} par analyse (relances comprises), facturé sur votre compte Anthropic (estimation, pas un devis).',
   'ui.launch.full': 'Lancer l’analyse complète',
   'ui.launch.partial': 'Lancer en mode partiel',
 
@@ -188,6 +189,7 @@ export const fr: Record<string, string> = {
   'ui.results.noKeywords': 'Tous les mots-clés repérés dans l’offre sont présents dans le CV.',
   'ui.results.download': 'Télécharger le PDF',
   'ui.results.edit': 'Modifier le CV',
+  'ui.results.previewTitle': 'Votre CV réécrit',
   'ui.results.restart': 'Recommencer',
 
   'ui.editor.title': 'Modifier votre CV',

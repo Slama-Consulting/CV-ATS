@@ -781,6 +781,25 @@ h1[tabindex='-1']:focus-visible {
 .score-card {
   margin-bottom: 4px;
 }
+.cv-result {
+  margin-top: 16px;
+}
+.cv-result__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.cv-result__head .card__title {
+  margin: 0;
+}
+.cv-result__sheet {
+  min-height: 0;
+  max-height: 32rem;
+  overflow: auto;
+}
 .gauges {
   display: grid;
   gap: 16px;
