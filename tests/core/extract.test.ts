@@ -1,0 +1,66 @@
+import { describe, it, expect } from 'vitest';
+import {
+  MAX_PAGES,
+  ExtractError,
+  extractDocument,
+  extractFromText,
+} from '../../src/core/extract';
+import { textPdf, scannedPdf, docxBytes, KNOWN_PHRASE } from '../fixtures/build';
+
+const file = (data: Uint8Array, name: string, type: string) =>
+  new File([data as BlobPart], name, { type });
+const pdfFile = (d: Uint8Array) => file(d, 'cv.pdf', 'application/pdf');
+const stub = { renderPage: async () => 'data:image/jpeg;base64,STUB' };
+
+describe('extract', () => {
+  it('exposes MAX_PAGES = 10', () => {
+    expect(MAX_PAGES).toBe(10);
+  });
+
+  it('extracts text from a text PDF', async () => {
+    const doc = await extractDocument(pdfFile(await textPdf(2)), stub);
+    expect(doc.hasText).toBe(true);
+    expect(doc.pages).toBe(2);
+    expect(doc.text).toContain(KNOWN_PHRASE);
+    expect(doc.images).toBeUndefined();
+  });
+
+  it('renders pages of a scanned PDF to images', async () => {
+    const doc = await extractDocument(pdfFile(await scannedPdf(2)), stub);
+    expect(doc.hasText).toBe(false);
+    expect(doc.pages).toBe(2);
+    expect(doc.images).toEqual(['data:image/jpeg;base64,STUB', 'data:image/jpeg;base64,STUB']);
+  });
+
+  it('limits scanned images to MAX_PAGES', async () => {
+    const doc = await extractDocument(pdfFile(await scannedPdf(MAX_PAGES)), stub);
+    expect(doc.images).toHaveLength(MAX_PAGES);
+  });
+
+  it('extracts text from a DOCX', async () => {
+    const doc = await extractDocument(
+      file(await docxBytes(), 'cv.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+    );
+    expect(doc.hasText).toBe(true);
+    expect(doc.text).toContain(KNOWN_PHRASE);
+  });
+
+  it('throws too_long with the page count above MAX_PAGES', async () => {
+    const err = await extractDocument(pdfFile(await textPdf(11)), stub).catch((e) => e);
+    expect(err).toBeInstanceOf(ExtractError);
+    expect(err.kind).toBe('too_long');
+    expect(err.pages).toBe(11);
+  });
+
+  it('throws unsupported for other file types', async () => {
+    const err = await extractDocument(file(new Uint8Array([1, 2]), 'cv.png', 'image/png')).catch((e) => e);
+    expect(err).toBeInstanceOf(ExtractError);
+    expect(err.kind).toBe('unsupported');
+  });
+
+  it('extractFromText flags short text as no text', () => {
+    expect(extractFromText('court')).toMatchObject({ pages: 1, hasText: false });
+    const long = 'x'.repeat(60);
+    expect(extractFromText(long)).toEqual({ text: long, pages: 1, hasText: true });
+  });
+});

@@ -9,9 +9,13 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "0.135.0"
+    "@anthropic-ai/sdk": "0.135.0",
+    "mammoth": "1.13.0",
+    "pdfjs-dist": "6.4.299"
   },
   "devDependencies": {
+    "docx": "9.12.0",
+    "pdf-lib": "1.17.1",
     "typescript": "6.0.3",
     "vite": "8.3.4",
     "vitest": "5.0.5"
