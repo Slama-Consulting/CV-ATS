@@ -66,6 +66,33 @@ function loadPdfjs() {
   return pdfjsPromise;
 }
 
+const Y_BREAK = 3; // points: a larger vertical jump is a new line
+
+function joinItems(items: ReadonlyArray<unknown>): string {
+  let out = '';
+  let lastY: number | undefined;
+  for (const raw of items) {
+    const it = raw as { str?: string; hasEOL?: boolean; transform?: number[] };
+    if (typeof it.str !== 'string') continue;
+    const y = it.transform?.[5];
+    if (out && !out.endsWith('\n') && lastY !== undefined && y !== undefined && Math.abs(y - lastY) > Y_BREAK) {
+      out += '\n';
+    }
+    out += it.str;
+    if (y !== undefined) lastY = y;
+    out += it.hasEOL ? '\n' : ' ';
+  }
+  return out;
+}
+
+function normalize(text: string): string {
+  return text
+    .replace(/[ \t]+/g, ' ')
+    .replace(/ ?\n ?/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 async function nodeOptions(): Promise<{ standardFontDataUrl?: string }> {
   if (typeof document !== 'undefined') return {};
   const { pathToFileURL } = await import('node:url');
@@ -85,9 +112,9 @@ async function extractPdf(file: File, deps: ExtractDeps): Promise<ExtractedDoc> 
     const parts: string[] = [];
     for (let i = 1; i <= pages; i++) {
       const content = await (await pdf.getPage(i)).getTextContent();
-      parts.push(content.items.map((it) => ('str' in it ? it.str : '')).join(' '));
+      parts.push(joinItems(content.items));
     }
-    const doc = build(parts.join('\n'), pages);
+    const doc = build(normalize(parts.join('\n')), pages);
     if (!doc.hasText) {
       const render = deps.renderPage ?? browserRenderer;
       doc.images = [];

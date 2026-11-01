@@ -5,7 +5,7 @@ import {
   extractDocument,
   extractFromText,
 } from '../../src/core/extract';
-import { textPdf, scannedPdf, docxBytes, KNOWN_PHRASE } from '../fixtures/build';
+import { textPdf, positionedPdf, scannedPdf, docxBytes, KNOWN_PHRASE } from '../fixtures/build';
 
 const file = (data: Uint8Array, name: string, type: string) =>
   new File([data as BlobPart], name, { type });
@@ -56,6 +56,28 @@ describe('extract', () => {
     const err = await extractDocument(file(new Uint8Array([1, 2]), 'cv.png', 'image/png')).catch((e) => e);
     expect(err).toBeInstanceOf(ExtractError);
     expect(err.kind).toBe('unsupported');
+  });
+
+  it('keeps a line break between items at different y positions', async () => {
+    const doc = await extractDocument(
+      pdfFile(await positionedPdf([
+        { text: 'EXPERIENCE PROFESSIONNELLE', x: 40, y: 700 },
+        { text: 'Developpeur web chez Acme Corporation depuis 2015', x: 40, y: 680 },
+      ])),
+    );
+    expect(doc.text).toBe('EXPERIENCE PROFESSIONNELLE\nDeveloppeur web chez Acme Corporation depuis 2015');
+  });
+
+  it('keeps items on the same line together', async () => {
+    const doc = await extractDocument(
+      pdfFile(await positionedPdf([
+        { text: 'Jean Dupont', x: 40, y: 700 },
+        { text: 'jean.dupont@example.com', x: 300, y: 700 },
+        { text: 'Developpeur web chez Acme Corporation depuis 2015', x: 40, y: 660 },
+      ])),
+    );
+    expect(doc.text.split('\n')).toHaveLength(2);
+    expect(doc.text.split('\n')[0]).toBe('Jean Dupont jean.dupont@example.com');
   });
 
   it('extractFromText flags short text as no text', () => {

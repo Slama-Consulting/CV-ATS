@@ -31,3 +31,11 @@ export async function docxBytes(): Promise<Uint8Array> {
   });
   return new Uint8Array(await Packer.toBuffer(doc));
 }
+
+export async function positionedPdf(items: { text: string; x: number; y: number }[]): Promise<Uint8Array> {
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const page = pdf.addPage();
+  for (const it of items) page.drawText(it.text, { x: it.x, y: it.y, size: 12, font });
+  return pdf.save();
+}
