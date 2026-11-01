@@ -122,3 +122,48 @@ describe('compareKeywords', () => {
     expect(Number.isNaN(r.coverage)).toBe(false);
   });
 });
+
+describe('display labels', () => {
+  it('returns offer surface forms parallel to keys', () => {
+    const o = offer(
+      `Python, Kubernetes, PostgreSQL et DevOps. Gestion de projet. ${longPad}`,
+      'fr',
+    );
+    const r = compareKeywords(o, 'rien');
+    expect(r.missingLabels).toEqual(
+      expect.arrayContaining(['Python', 'Kubernetes', 'PostgreSQL', 'DevOps', 'Gestion de projet']),
+    );
+    expect(r.missing).toContain('project management');
+    expect(r.missing).toContain('kubernetes');
+    expect(r.matchedLabels).toHaveLength(r.matched.length);
+    expect(r.missingLabels).toHaveLength(r.missing.length);
+    const r2 = compareKeywords(o, 'Python Kubernetes');
+    expect(r2.matchedLabels).toEqual(expect.arrayContaining(['Python', 'Kubernetes']));
+    expect(r2.matchedLabels).toHaveLength(r2.matched.length);
+  });
+});
+
+describe('stop words and stemming', () => {
+  it('filters stop words before stemming', () => {
+    const k = extractKeywords('dans sans alors avons très python', 'fr');
+    expect(k).toEqual(['python']);
+    expect(extractKeywords('does python', 'en')).toEqual(['python']);
+    for (const bad of ['dan', 'san', 'alor', 'avon', 'tre', 'doe']) {
+      expect(extractKeywords(`${bad}`, 'fr')).not.toEqual([]); // sanity: stems themselves are not stop words
+    }
+  });
+
+  it('aligns singular and plural', () => {
+    expect(extractKeywords('technologie technologies', 'fr')).toHaveLength(1);
+    expect(extractKeywords('size sizes', 'en')).toHaveLength(1);
+    expect(extractKeywords('cache caches', 'en')).toHaveLength(1);
+    expect(extractKeywords('optimize optimizes', 'en')).toHaveLength(1);
+    expect(extractKeywords('match matches', 'en')).toHaveLength(1);
+  });
+
+  it('keeps final s on known tech names', () => {
+    expect(extractKeywords('canvas canva', 'en')).toHaveLength(2);
+    expect(extractKeywords('pandas panda', 'en')).toHaveLength(2);
+  });
+});
+

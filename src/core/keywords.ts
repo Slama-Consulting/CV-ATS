@@ -63,22 +63,44 @@ function stripAccents(s: string): string {
   return s.normalize('NFD').replace(/[̀-ͯ]/g, '');
 }
 
+const KEEP_S = new Set([
+  'canvas', 'pandas', 'kubernetes', 'devops', 'aws', 'sas', 'analytics',
+  'postgres', 'redis', 'js', 'ios', 'macos', 'cms', 'bus', 'plus',
+]);
+
 /** Light hand-written stemmer: plural endings only, FR and EN. */
 function stem(w: string): string {
-  if (w.length <= 3) return w;
+  if (w.length <= 3 || KEEP_S.has(w)) return w;
   if (w.endsWith('eaux')) return w.slice(0, -1);
   if (w.endsWith('aux')) return w.slice(0, -3) + 'al';
   if (w.endsWith('ies') && w.length > 4) return w.slice(0, -3) + 'y';
-  if (/(sses|xes|ches|shes|zes)$/.test(w)) return w.slice(0, -2);
+  if (w.endsWith('ie') && w.length > 4) return w.slice(0, -2) + 'y';
+  if (/(sses|xes|tches|shes)$/.test(w)) return w.slice(0, -2);
   if (w.endsWith('s') && !/(ss|us|is)$/.test(w)) return w.slice(0, -1);
   return w;
 }
 
-function tokenize(text: string): string[] {
-  return stripAccents(text.toLowerCase())
-    .split(/[^a-z0-9+#]+/)
-    .filter((t) => t.length > 0 && !/^\d+$/.test(t))
-    .map(stem);
+interface Tok {
+  surface: string;
+  norm: string;
+  key: string;
+}
+
+function tokenize(text: string): Tok[] {
+  const out: Tok[] = [];
+  for (const m of text.matchAll(/[\p{L}\p{N}+#]+/gu)) {
+    const surface = m[0];
+    const norm = stripAccents(surface.toLowerCase()).replace(/[^a-z0-9+#]/g, '');
+    if (norm.length === 0 || /^\d+$/.test(norm)) continue;
+    out.push({ surface, norm, key: stem(norm) });
+  }
+  return out;
+}
+
+function keyOf(text: string): string {
+  return tokenize(text)
+    .map((t) => t.key)
+    .join(' ');
 }
 
 interface Phrase {
@@ -89,48 +111,64 @@ interface Phrase {
 const PHRASES: Phrase[] = (() => {
   const out: Phrase[] = [];
   for (const [fr, en] of SYNONYMS) {
-    const canonical = tokenize(en).join(' ');
-    out.push({ tokens: tokenize(fr), canonical });
-    out.push({ tokens: tokenize(en), canonical });
+    const canonical = keyOf(en);
+    out.push({ tokens: keyOf(fr).split(' '), canonical });
+    out.push({ tokens: keyOf(en).split(' '), canonical });
   }
   return out.sort((a, b) => b.tokens.length - a.tokens.length);
 })();
 
-/** Tokens (stemmed, stop words kept) with synonym phrases collapsed into one concept. */
-function concepts(text: string): string[] {
+interface Concept {
+  key: string;
+  label: string;
+  /** single raw token (stop-word candidate) */
+  norm?: string;
+}
+
+/** Concepts with synonym phrases collapsed; stop words kept, to be filtered by caller. */
+function concepts(text: string): Concept[] {
   const toks = tokenize(text);
-  const out: string[] = [];
+  const out: Concept[] = [];
   let i = 0;
   while (i < toks.length) {
     const hit = PHRASES.find(
-      (p) =>
-        p.tokens.length > 0 &&
-        p.tokens.every((t, k) => toks[i + k] === t),
+      (p) => p.tokens.every((t, k) => toks[i + k]?.key === t),
     );
     if (hit) {
-      out.push(hit.canonical);
+      out.push({
+        key: hit.canonical,
+        label: toks
+          .slice(i, i + hit.tokens.length)
+          .map((t) => t.surface)
+          .join(' '),
+      });
       i += hit.tokens.length;
     } else {
-      out.push(toks[i]);
+      out.push({ key: toks[i].key, label: toks[i].surface, norm: toks[i].norm });
       i += 1;
     }
   }
   return out;
 }
 
-export function extractKeywords(text: string, lang: Lang): string[] {
+function rank(text: string, lang: Lang): { key: string; label: string }[] {
   const stop = lang === 'fr' ? STOP_FR : STOP_EN;
-  const freq = new Map<string, { n: number; first: number }>();
+  const freq = new Map<string, { n: number; first: number; label: string }>();
   concepts(text).forEach((c, idx) => {
-    if (c.length < 2 || stop.has(c)) return;
-    const e = freq.get(c);
+    if (c.key.length < 2) return;
+    if (c.norm !== undefined && (stop.has(c.norm) || stop.has(c.key))) return;
+    const e = freq.get(c.key);
     if (e) e.n += 1;
-    else freq.set(c, { n: 1, first: idx });
+    else freq.set(c.key, { n: 1, first: idx, label: c.label });
   });
   return [...freq.entries()]
     .sort((a, b) => b[1].n - a[1].n || a[1].first - b[1].first)
     .slice(0, MAX_KEYWORDS)
-    .map(([k]) => k);
+    .map(([key, e]) => ({ key, label: e.label }));
+}
+
+export function extractKeywords(text: string, lang: Lang): string[] {
+  return rank(text, lang).map((r) => r.key);
 }
 
 export function compareKeywords(
@@ -139,22 +177,26 @@ export function compareKeywords(
 ): {
   matched: string[];
   missing: string[];
+  matchedLabels: string[];
+  missingLabels: string[];
   coverage: number;
   scoreOutOf30: number;
   degraded: boolean;
 } {
   const offerText = [offer.title ?? '', offer.text].join(' ');
-  const keywords = extractKeywords(offerText, offer.lang);
-  const cvSet = new Set(concepts(cvText));
-  const matched = keywords.filter((k) => cvSet.has(k));
-  const missing = keywords.filter((k) => !cvSet.has(k));
+  const ranked = rank(offerText, offer.lang);
+  const cvSet = new Set(concepts(cvText).map((c) => c.key));
+  const m = ranked.filter((r) => cvSet.has(r.key));
+  const x = ranked.filter((r) => !cvSet.has(r.key));
   const words = offerText.split(/\s+/).filter(Boolean).length;
-  const degraded = words < DEGRADED_WORDS || keywords.length === 0;
-  const coverage = keywords.length === 0 ? 0 : matched.length / keywords.length;
+  const degraded = words < DEGRADED_WORDS || ranked.length === 0;
+  const coverage = ranked.length === 0 ? 0 : m.length / ranked.length;
   const raw = Math.round(coverage * 30);
   return {
-    matched,
-    missing,
+    matched: m.map((r) => r.key),
+    missing: x.map((r) => r.key),
+    matchedLabels: m.map((r) => r.label),
+    missingLabels: x.map((r) => r.label),
     coverage,
     scoreOutOf30: degraded ? Math.min(raw, DEGRADED_CAP) : raw,
     degraded,
