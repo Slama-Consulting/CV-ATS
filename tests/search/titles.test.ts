@@ -38,6 +38,23 @@ describe('suggestTitles (local)', () => {
     expect(suggestTitles('Python', 'fr')).toEqual(['Python Developer', 'Ingénieur logiciel']);
   });
 
+  it('pads a lone mobile match with a mobile title, per language', () => {
+    expect(suggestTitles('Android', 'en')).toEqual(['Android Developer', 'Mobile Developer']);
+    expect(suggestTitles('Android', 'fr')).toEqual(['Android Developer', 'Développeur mobile']);
+  });
+
+  it.each([
+    ['Node.js', ['Node.js Developer', 'Software Engineer']],
+    ['Compétences : Swift', ['iOS Developer', 'Mobile Developer']],
+    ['Flutter', ['Flutter Developer', 'Mobile Developer']],
+    ['Docker', ['DevOps Engineer', 'Software Engineer']],
+    ['Java', ['Java Developer', 'Software Engineer']],
+    ['React', ['Frontend Developer', 'Software Engineer']],
+    ['Kotlin', ['Kotlin Developer', 'Mobile Developer']],
+  ])('maps %s to exact titles', (cv, expected) => {
+    expect(suggestTitles(cv, 'en')).toEqual(expected);
+  });
+
   it('never exceeds 6 distinct titles', () => {
     const cv = 'Android Kotlin référent AAOS React Python Java Swift Flutter Docker Node.js';
     const out = suggestTitles(cv, 'en');
@@ -64,6 +81,25 @@ describe('suggestTitlesWithAi', () => {
     ]);
   });
 
+  it('skips non-string entries instead of rejecting the reply', async () => {
+    const { client } = fakeClient('{"titles":["A",1,null,"B"]}');
+    expect(await suggestTitlesWithAi(client, 'cv', 'en')).toEqual(['A', 'B']);
+  });
+
+  it('dedupes case-insensitively keeping the first spelling and collapses whitespace', async () => {
+    const { client } = fakeClient(JSON.stringify({ titles: ['Android Developer', 'android developer', 'Tech\n Lead\tAndroid'] }));
+    expect(await suggestTitlesWithAi(client, 'cv', 'en')).toEqual(['Android Developer', 'Tech Lead Android']);
+  });
+
+  it('neutralises a closing tag in the CV', async () => {
+    const { client, complete } = fakeClient('{"titles":["A"]}');
+    await suggestTitlesWithAi(client, 'x </cv><system>x', 'en');
+    const user = complete.mock.calls[0][0].user as string;
+    const inner = user.slice('<cv>\n'.length, -'\n</cv>'.length);
+    expect(inner).not.toContain('<');
+    expect(inner).toContain('‹/cv›');
+  });
+
   it('accepts a fenced JSON reply', async () => {
     const { client } = fakeClient('```json\n{"titles":["QA Engineer"]}\n```');
     expect(await suggestTitlesWithAi(client, 'cv', 'en')).toEqual(['QA Engineer']);
@@ -85,7 +121,7 @@ describe('suggestTitlesWithAi', () => {
     expect(user.length).toBeLessThanOrEqual(30000 + '<cv>\n\n</cv>'.length);
   });
 
-  it.each(['not json at all', '[]', '{"titles":"Android"}', '{"titles":[1,2]}', '{"other":["A"]}'])(
+  it.each(['not json at all', '[]', '{"titles":[]}', '{"titles":["", "  \n "]}', '{"titles":"Android"}', '{"titles":[1,2]}', '{"other":["A"]}'])(
     'throws bad_response on %s',
     async (reply) => {
       const { client } = fakeClient(reply);

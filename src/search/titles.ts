@@ -10,6 +10,16 @@ const MAX_TITLE_CHARS = 60;
 
 /** Job titles are plain data (the market's own wording), not i18n keys. */
 const GENERIC: Record<Lang, string> = { fr: 'Ingénieur logiciel', en: 'Software Engineer' };
+const MOBILE: Record<Lang, string> = { fr: 'Développeur mobile', en: 'Mobile Developer' };
+/** Titles of the mobile family: a lone match among them is padded with a mobile title. */
+const MOBILE_TITLES = new Set([
+  'Android Developer',
+  'Tech Lead Android',
+  'Android Automotive',
+  'Kotlin Developer',
+  'iOS Developer',
+  'Flutter Developer',
+]);
 
 const ANDROID_RE = /\bandroid\b/i;
 const AAOS_RE = /\baaos\b|android\s+automotive/i;
@@ -51,7 +61,7 @@ export function suggestTitles(cvText: string, lang: Lang): string[] {
     for (const t of rule.titles(cvText)) if (!out.includes(t)) out.push(t);
   }
   if (out.length === 0) return [];
-  if (out.length < MIN_TITLES) out.push(GENERIC[lang]);
+  if (out.length < MIN_TITLES) out.push(out.some((t) => MOBILE_TITLES.has(t)) ? MOBILE[lang] : GENERIC[lang]);
   return out.slice(0, MAX_TITLES);
 }
 
@@ -84,14 +94,18 @@ export async function suggestTitlesWithAi(
   });
   const data = parseJsonObject(raw);
   const list = data.titles;
-  if (!Array.isArray(list) || !list.every((t) => typeof t === 'string')) {
-    throw new AiError('bad_response', 'titles must be a string array');
-  }
+  if (!Array.isArray(list)) throw new AiError('bad_response', 'titles must be an array');
   const out: string[] = [];
-  for (const t of list as string[]) {
-    const title = t.trim().slice(0, MAX_TITLE_CHARS).trim();
-    if (title && !out.includes(title)) out.push(title);
+  const seen = new Set<string>();
+  for (const t of list) {
+    if (typeof t !== 'string') continue;
+    const title = t.replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE_CHARS).trim();
+    const key = title.toLowerCase();
+    if (!title || seen.has(key)) continue;
+    seen.add(key);
+    out.push(title);
     if (out.length === MAX_TITLES) break;
   }
+  if (out.length === 0) throw new AiError('bad_response', 'no usable title');
   return out;
 }
