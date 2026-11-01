@@ -8,7 +8,7 @@
   --sc-wall: #4a3d31;
   --sc-swing: rgba(74, 61, 49, 0.35);
   --sc-ink: #2e2721;
-  --sc-muted: #7a6a58;
+  --sc-muted: #66584a;
   --sc-line: rgba(74, 61, 49, 0.35);
   --sc-accent: #e0743a;
   --sc-accent-soft: rgba(224, 116, 58, 0.14);
@@ -307,7 +307,8 @@
 /* Caption under the plan: the active room and its latest findings, readable size. */
 .scene__caption {
   margin: 12px 4px 0;
-  min-height: 3.6em;
+  /* room name + 6 lines reserved, so the panel below does not jump as lines arrive */
+  min-height: 9.8em;
   font-size: 0.95rem;
   line-height: 1.4;
 }

@@ -17,6 +17,7 @@ import {
   type FloorPlan,
 } from '../../scene/floorplan';
 import {
+  MAX_LINES,
   ROOM_ORDER,
   announcement,
   errorLabel,
@@ -41,7 +42,8 @@ export interface SceneOptions {
 
 const REDUCED_Q = '(prefers-reduced-motion: reduce)';
 const NARROW_Q = '(max-width: 899.98px)';
-const CAPTION_LINES = 2;
+/** The caption (not live: the room change is announced once by the live region) shows every retained line. */
+const CAPTION_LINES = MAX_LINES;
 /** Lines drawn inside the room (state keeps MAX_LINES; the caption shows its own). */
 export const TICKER_LINES = 3;
 const mounted = new WeakMap<HTMLElement, Scene>();

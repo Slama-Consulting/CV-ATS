@@ -37,6 +37,28 @@ function contrast(a: string, b: string): number {
   return (x + 0.05) / (y + 0.05);
 }
 
+/** An rgba() surface composited over an opaque #rrggbb backdrop. */
+function over(rgba: string, backdrop: string): string {
+  const m = /^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/.exec(rgba);
+  if (!m) return rgba;
+  const a = Number(m[4]);
+  const bg = [1, 3, 5].map((i) => parseInt(backdrop.slice(i, i + 2), 16));
+  return `#${[1, 2, 3]
+    .map((k, i) => Math.round(Number(m[k]) * a + bg[i] * (1 - a)).toString(16).padStart(2, '0'))
+    .join('')}`;
+}
+
+// The caption sits under the plan, on the app page background (src/ui/styles.css).
+const uiCss = readFileSync(resolve(__dirname, '../../src/ui/styles.css'), 'utf8');
+function uiBg(from: number): string {
+  const start = uiCss.indexOf(':root {', from);
+  const block = uiCss.slice(start, uiCss.indexOf('}', start));
+  const m = /--ui-bg\s*:\s*([^;]+);/.exec(block);
+  if (!m) throw new Error('no --ui-bg');
+  return m[1].trim();
+}
+const host = { light: uiBg(0), dark: uiBg(uiCss.indexOf('@media (prefers-color-scheme: dark)')) };
+
 const ROOM_TINTS = ['reception', 'ats', 'recruiter', 'managerCeo', 'colleagueRival', 'reportScore', 'writer', 'archive'];
 
 // [text token, surface token, where it is used]
@@ -47,6 +69,10 @@ const PAIRS: [string, string, string][] = [
   ['sc-on-err', 'sc-err-pill', 'error pill'],
   ['sc-on-ok', 'sc-ok-pill', '"CV ready" badge'],
   ...ROOM_TINTS.map((r): [string, string, string] => ['sc-ink', `rt-${r}`, `room name on ${r}`]),
+  ...ROOM_TINTS.map((r): [string, string, string] => ['sc-muted', `rt-${r}`, `.sc-sub subtitle on ${r}`]),
+  ['sc-muted', 'rt-archive', 'archive room name'],
+  ['sc-ink', 'sc-err-soft', 'room name of a room in error'],
+  ['sc-muted', 'sc-err-soft', 'subtitle of a room in error'],
 ];
 
 describe('scene colour contrast (WCAG AA, 4.5:1)', () => {
@@ -58,9 +84,13 @@ describe('scene colour contrast (WCAG AA, 4.5:1)', () => {
       it(`${theme}: ${text} on ${surface} (${where})`, () => {
         expect(v[text], text).toBeDefined();
         expect(v[surface], surface).toBeDefined();
-        expect(contrast(v[text], v[surface])).toBeGreaterThanOrEqual(4.5);
+        // Translucent surfaces (sc-err-soft) are painted over the floor.
+        expect(contrast(v[text], over(v[surface], v['sc-floor']))).toBeGreaterThanOrEqual(4.5);
       });
     }
+    it(`${theme}: sc-muted caption lines on the host page background`, () => {
+      expect(contrast(v['sc-muted'], host[theme])).toBeGreaterThanOrEqual(4.5);
+    });
   }
 
   it('the dark block really overrides the light tokens', () => {

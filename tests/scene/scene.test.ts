@@ -299,6 +299,22 @@ describe('scene (DOM)', () => {
     scene.destroy();
   });
 
+  it('the caption under the plan shows all retained lines (6) and is not a live region', () => {
+    const { fn } = stubMatchMedia(true);
+    const scene = createScene(root, { matchMedia: fn });
+    scene.handle(started('ats'));
+    for (let i = 0; i < 8; i++) scene.handle(progress('ats', `line ${i}`));
+    const caption = root.querySelector('.scene__caption') as HTMLElement;
+    const lis = [...caption.querySelectorAll('.scene__caption-lines li')].map((li) => li.textContent);
+    expect(lis).toEqual(['line 2', 'line 3', 'line 4', 'line 5', 'line 6', 'line 7']);
+    expect(lis).toHaveLength(MAX_LINES);
+    // One polite live region only (room changes); the caption never announces.
+    expect(caption.closest('[aria-live]')).toBeNull();
+    expect(caption.querySelector('[aria-live]')).toBeNull();
+    expect(root.querySelectorAll('[aria-live]')).toHaveLength(1);
+    scene.destroy();
+  });
+
   it('mounting twice on the same root keeps one scene and leaks no listeners', () => {
     const first = stubMatchMedia(false);
     const add = vi.spyOn(window, 'addEventListener');
