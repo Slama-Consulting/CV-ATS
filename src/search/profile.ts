@@ -44,9 +44,15 @@ export function validateProfile(raw: unknown): SearchProfile {
   const remoteScale = {} as RemoteScale;
   for (const k of Object.keys(d.remoteScale) as (keyof RemoteScale)[]) remoteScale[k] = num(scaleIn[k], 0, 5, d.remoteScale[k]);
   const w = (r.weights && typeof r.weights === 'object' ? r.weights : {}) as Record<string, unknown>;
+  const weights = {
+    fit: num(w.fit, 0, 1, d.weights.fit),
+    remote: num(w.remote, 0, 1, d.weights.remote),
+    rate: num(w.rate, 0, 1, d.weights.rate),
+  };
+  const titles = strings(r.titles, MAX_TITLES, MAX_TITLE_CHARS) ?? [];
   const zone = typeof r.zone === 'string' ? r.zone.trim().slice(0, 80) : '';
   return {
-    titles: strings(r.titles, MAX_TITLES, MAX_TITLE_CHARS) ?? d.titles,
+    titles: titles.length > 0 ? titles : d.titles,
     contract: r.contract === 'cdi' || r.contract === 'any' || r.contract === 'freelance' ? r.contract : d.contract,
     minDailyRate: num(r.minDailyRate, 0, 10_000, d.minDailyRate),
     remoteScale,
@@ -54,11 +60,7 @@ export function validateProfile(raw: unknown): SearchProfile {
     sourceIds: strings(r.sourceIds, MAX_SOURCES, 40) ?? d.sourceIds,
     maxPerSource: Math.round(num(r.maxPerSource, 1, 200, d.maxPerSource)),
     maxReports: Math.round(num(r.maxReports, 0, 50, d.maxReports)),
-    weights: {
-      fit: num(w.fit, 0, 1, d.weights.fit),
-      remote: num(w.remote, 0, 1, d.weights.remote),
-      rate: num(w.rate, 0, 1, d.weights.rate),
-    },
+    weights: weights.fit + weights.remote + weights.rate > 0 ? weights : d.weights,
   };
 }
 

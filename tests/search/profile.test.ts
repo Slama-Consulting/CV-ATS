@@ -37,6 +37,21 @@ describe('validateProfile', () => {
     const titles = Array.from({ length: 20 }, (_, i) => `T${i}`);
     expect(validateProfile({ titles }).titles).toHaveLength(10);
   });
+  it('falls back to default titles when empty or blank', () => {
+    expect(validateProfile({ titles: [] }).titles).toEqual(defaultProfile().titles);
+    expect(validateProfile({ titles: ['  ', ''] }).titles).toEqual(defaultProfile().titles);
+  });
+  it('falls back to default weights when they sum to 0', () => {
+    expect(validateProfile({ weights: { fit: 0, remote: 0, rate: 0 } }).weights).toEqual(defaultProfile().weights);
+  });
+  it('falls back on out-of-range remoteScale and weights, and invalid contract', () => {
+    const p = validateProfile({ remoteScale: { full: 99, days3: -1 }, weights: { fit: 5, remote: 'x' }, contract: 'bogus' });
+    expect(p.remoteScale.full).toBe(5);
+    expect(p.remoteScale.days3).toBe(3);
+    expect(p.weights.fit).toBe(0.4);
+    expect(p.weights.remote).toBe(0.4);
+    expect(p.contract).toBe('freelance');
+  });
   it('handles non-objects', () => {
     expect(validateProfile(null)).toEqual(defaultProfile());
   });

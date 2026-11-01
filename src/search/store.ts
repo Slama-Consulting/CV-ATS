@@ -7,7 +7,7 @@ import type { Contract, Decision, Listing, RemoteMode, ScoredListing, SearchProf
 export const RUNS_KEY = 'cvpanel.search.runs';
 export const MAX_SEARCHES = 10;
 export const MAX_LISTINGS = 200;
-const MAX_DESC_CHARS = 6000;
+const MAX_DESC_CHARS = 1500;
 const MAX_REPORT_CHARS = 8000;
 
 export interface SavedSearch {
@@ -144,7 +144,16 @@ export function saveSearch(storage: Store, s: SavedSearch): void {
     const clean = search(s);
     if (!clean) return;
     const next = [clean, ...loadSearches(storage).filter((x) => x.id !== clean.id)].slice(0, MAX_SEARCHES);
-    st.setItem(RUNS_KEY, JSON.stringify(next));
+    // Quota: drop the oldest entries until it fits, keeping at least the newest.
+    for (;;) {
+      try {
+        st.setItem(RUNS_KEY, JSON.stringify(next));
+        return;
+      } catch {
+        if (next.length <= 1) return;
+        next.pop();
+      }
+    }
   } catch {
     // Quota or blocked storage: the search is simply not kept.
   }

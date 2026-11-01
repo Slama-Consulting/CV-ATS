@@ -61,4 +61,47 @@ describe('saved searches', () => {
     };
     expect(() => saveSearch(() => s, search(1))).not.toThrow();
   });
+  it('replaces an entry saved again with the same id', () => {
+    const s = mem();
+    saveSearch(() => s, search(1, 1));
+    saveSearch(() => s, search(1, 3));
+    const got = loadSearches(() => s);
+    expect(got).toHaveLength(1);
+    expect(got[0].listings).toHaveLength(3);
+  });
+  it('drops invalid entries on read', () => {
+    const s = mem();
+    const bad = search(2);
+    bad.listings[0].rule.decision = 'nope' as never;
+    s.setItem('cvpanel.search.runs', JSON.stringify([{ ...search(1), id: '' }, search(3), bad]));
+    const got = loadSearches(() => s);
+    expect(got.map((x) => x.id)).toEqual(['r3', 'r2']);
+    expect(got[1].listings).toHaveLength(0);
+    s.setItem('cvpanel.search.runs', '{"a":1}');
+    expect(loadSearches(() => s)).toEqual([]);
+  });
+  it('falls back to unknown on bad contract and remote', () => {
+    const s = mem();
+    const e = search(1);
+    (e.listings[0].listing as unknown as Record<string, unknown>).contract = 'weird';
+    (e.listings[0].listing as unknown as Record<string, unknown>).remote = 'weird';
+    s.setItem('cvpanel.search.runs', JSON.stringify([e]));
+    const l = loadSearches(() => s)[0].listings[0].listing;
+    expect(l.contract).toBe('unknown');
+    expect(l.remote).toBe('unknown');
+  });
+  it('drops the oldest entries when the quota is hit, keeping the newest', () => {
+    const s = mem();
+    for (let i = 0; i < 3; i++) saveSearch(() => s, search(i));
+    const real = s.setItem.bind(s);
+    let fails = 1;
+    s.setItem = (k, v) => {
+      if (fails-- > 0) throw new Error('quota');
+      real(k, v);
+    };
+    saveSearch(() => s, search(9, 5));
+    const got = loadSearches(() => s);
+    expect(got[0].id).toBe('r9');
+    expect(got.map((x) => x.id)).toEqual(['r9', 'r2', 'r1']);
+  });
 });
