@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Offers demo (dev)</title>
+  </head>
+  <body>
+    <!-- DEV ONLY. Screen 4 (scored offers + choice) with fake listings, hostile text included.
+         Query: ?lang=en, &key=0 (no key), &open=1 (two reports open), &pick=1 (three ticked) -->
+    <div id="app"></div>
+    <script type="module">
+      import { startOffersDemo } from '/src/ui/offersDemo.ts';
+      startOffersDemo();
+    </script>
+  </body>
+</html>

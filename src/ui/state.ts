@@ -2,7 +2,7 @@ import type { ScoreResult } from '../core/score';
 import type { LetterInputs } from '../dossier/letter';
 import type { SearchResult } from '../search/orchestrator';
 import type { LinkSource } from '../search/sources';
-import type { ScoredListing, SearchProfile } from '../search/types';
+import type { Decision, ScoredListing, SearchProfile } from '../search/types';
 import type { AiErrorKind, ExtractedDoc, Finding, Lang, Offer } from '../types';
 
 export type Screen = 'input' | 'running' | 'results' | 'editor' | 'history' | 'titles' | 'searching' | 'offers' | 'dossiers';
@@ -15,6 +15,17 @@ export interface DossierState {
   inputs: LetterInputs;
   cvError?: AiErrorKind;
   letterError?: AiErrorKind;
+}
+
+export type OffersSort = 'score' | 'rate' | 'date';
+
+/** Screen 4 choices (filter, sort, open reports): kept when the screen is rebuilt (language switch). */
+export interface OffersUi {
+  /** Decisions shown (all by default). */
+  decisions: Decision[];
+  sort: OffersSort;
+  /** Ids of the listings whose report region is open. */
+  expanded: string[];
 }
 
 /** The "find missions" journey: screens 2 to 6 keep their choices here (language switch, Back, Start over). */
@@ -41,6 +52,7 @@ export interface JobsState {
   launchMsg?: Msg;
   formError?: Msg & { field?: string };
   drafts: { title: string; siteLabel: string; siteUrl: string };
+  offersUi: OffersUi;
 }
 
 /** A translatable message: re-rendered in the current language on every toggle. */

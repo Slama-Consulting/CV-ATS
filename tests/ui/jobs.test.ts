@@ -821,7 +821,10 @@ describe('screen 3: the animated search and the paste panel', () => {
     expect($(h.root, '#jobs-summary-msg').textContent).toBe('Recherche terminée : 2 offre(s) retenue(s).');
     $<HTMLButtonElement>(h.root, '#jobs-see-offers').click();
     expect(document.querySelectorAll('img')).toHaveLength(0);
-    expect($$(h.root, '#jobs-offers-list li').map((li) => li.textContent)).toEqual([`4,2 / 5 · ${hostile}`, '3,1 / 5 · Tech Lead Android']);
+    expect($$(h.root, '#jobs-offers-list > li').map((li) => [li.querySelector('label')!.textContent, li.querySelector('.offer__score')!.textContent])).toEqual([
+      [hostile, '4,2 / 5'],
+      ['Tech Lead Android', '3,1 / 5'],
+    ]);
     expect(document.activeElement).toBe($(h.root, '#jobs-offers-heading'));
   });
 

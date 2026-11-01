@@ -11,12 +11,14 @@ import { getLang, setLang, t } from '../i18n';
 import { runPipeline, type PipelineEvent } from '../pipeline/pipeline';
 import { setSourceLabelResolver, type SearchSceneEvent } from '../scene/searchEvents';
 import { detectEngine, runEngineSearch, type EngineInfo } from '../search/engineClient';
+import { estimateDossierCostEur } from '../dossier/dossier';
 import { estimateSearchCostEur, runSearch, type SearchResult } from '../search/orchestrator';
 import { loadProfile, saveProfile, validateProfile } from '../search/profile';
+import { buildReport } from '../search/report';
 import { DEFAULT_SOURCES, loadCustomSources, saveCustomSources, type LinkSource } from '../search/sources';
-import { saveSearch } from '../search/store';
+import { saveSearch, type SavedSearch } from '../search/store';
 import { estimateTitlesCostEur, suggestTitles, suggestTitlesWithAi } from '../search/titles';
-import { AiError, type ExtractedDoc, type Lang, type Offer } from '../types';
+import { AiError, type AiErrorKind, type ExtractedDoc, type Lang, type Offer } from '../types';
 import { focusHeading, h } from './dom';
 import { currentCvText, formatEur, loadCvFile, oversizeCv, resolveCvInput } from './cvInput';
 import { countPlaceholders, renderMarkdown } from './markdown';
@@ -25,7 +27,8 @@ import { addEntry, clearHistory, historyEnabled, loadHistory, offerLabel, remove
 import { renderEditor } from './screens/editor';
 import { renderHistory } from './screens/history';
 import { renderInput, type InputView } from './screens/input';
-import { renderJobsOffers } from './screens/jobsOffers';
+import { renderJobsDossiers } from './screens/jobsDossiers';
+import { renderJobsOffers, type JobsOffersView } from './screens/jobsOffers';
 import { renderJobsSearch, sourceHref, type JobsSearchView, type SearchSummary } from './screens/jobsSearch';
 import { MAX_TITLES, jobsCatalogue, renderJobsTitles, type JobsTitlesView } from './screens/jobsTitles';
 import { renderResults } from './screens/results';
@@ -61,6 +64,10 @@ export interface AppDeps {
   detectEngine?(): Promise<EngineInfo | undefined>;
   runEngineSearch?: typeof runEngineSearch;
   mountSearchScene?(root: HTMLElement): SearchSceneLike;
+  /** The evaluation report of one listing (screen 4, on demand). */
+  buildReport?: typeof buildReport;
+  /** Epoch milliseconds: the age of a listing. */
+  now?(): number;
 }
 
 export interface AppContext {
@@ -139,6 +146,8 @@ function defaultDeps(): Required<AppDeps> {
     detectEngine: () => detectEngine(),
     runEngineSearch,
     mountSearchScene: (root) => createSearchScene(root),
+    buildReport,
+    now: () => Date.now(),
     createClient,
     runPipeline,
     extractDocument: (f) => extractDocument(f),
@@ -273,6 +282,8 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     view?.destroy?.();
     // The AI title request belongs to screen 2: leaving it (not re-rendering it) cancels it.
     if (screen !== 'titles') refineAbort?.abort();
+    // Report requests belong to screen 4: leaving it (not re-rendering it) cancels them.
+    if (screen !== 'offers') abortReports();
     state.screen = screen;
     view = build(screen);
     historyBtn.disabled = screen === 'running';
@@ -376,7 +387,8 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
       });
     }
     if (screen === 'titles') return buildTitles();
-    if (screen === 'offers') return renderJobsOffers(state.jobs?.listings ?? [], { back: () => show('titles') });
+    if (screen === 'offers') return buildOffers();
+    if (screen === 'dossiers') return buildDossiers();
     throw new Error(`screen ${screen} is built by startRun / startSearch, or not built yet`);
   }
 
@@ -638,6 +650,10 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
   /** The run that set the source label resolver; only that run (or its screen) clears it. */
   let resolverOwner = 0;
 
+  function freshOffersUi(): JobsState['offersUi'] {
+    return { decisions: ['apply', 'consider', 'research', 'pass'], sort: 'score', expanded: [] };
+  }
+
   function ensureJobs(): JobsState {
     if (state.jobs) return state.jobs;
     const profile = loadProfile(storage);
@@ -654,6 +670,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
       titlesReady: false,
       refining: false,
       drafts: { title: '', siteLabel: '', siteUrl: '' },
+      offersUi: freshOffersUi(),
     };
     return state.jobs;
   }
@@ -819,6 +836,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     const client = getClient();
 
     abortRun();
+    abortReports();
     const token = ++runToken;
     const abort = new AbortController();
     runAbort = abort;
@@ -876,7 +894,11 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
           j.listings = result.listings;
           j.selected = [];
           j.dossiers = {};
-          saveSearch(storage, { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, at: Date.now(), profile, listings: result.listings });
+          j.offersUi = freshOffersUi();
+          reportErrors.clear();
+          // Kept so that a report written later updates this very entry.
+          lastSaved = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, at: Date.now(), profile, listings: result.listings };
+          saveSearch(storage, lastSaved);
           v.showSummary(summaryOf(result, catalogue, profile.titles), {
             offers: result.listings.length > 0 ? () => show('offers') : undefined,
             restart: restartSearch,
@@ -895,6 +917,102 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
         },
       )
       .finally(() => clearResolver(token));
+  }
+
+  // --- Screen 4 (offers + choice) and the on-demand reports ---
+  /** One request per listing id at most; every entry is aborted when the screen is left. */
+  const reportAbort = new Map<string, AbortController>();
+  const reportErrors = new Map<string, AiErrorKind>();
+  let lastSaved: SavedSearch | undefined;
+
+  function abortReports(): void {
+    for (const ac of reportAbort.values()) ac.abort();
+    reportAbort.clear();
+  }
+
+  function offersView(): JobsOffersView | undefined {
+    return state.screen === 'offers' ? (view as JobsOffersView) : undefined;
+  }
+
+  function sourceName(id: string): string {
+    const j = state.jobs;
+    return (
+      (j ? jobsCatalogue(j).find((s) => s.id === id)?.label ?? j.engine?.sources.find((s) => s.id === id)?.label : undefined) ??
+      id
+    );
+  }
+
+  function buildOffers(): JobsOffersView {
+    return renderJobsOffers(state, {
+      hasKey: () => getClient() !== undefined,
+      sourceName,
+      now: () => deps.now(),
+      reportCost: () => {
+        const client = getClient();
+        if (!client) return '';
+        const eur = estimateSearchCostEur(client, { pasteSources: 0, listings: 0, reports: 1 });
+        return t('ui.jobs.offers.report.cost', { cost: formatEur(eur, getLang()) });
+      },
+      dossierCost: (n) => {
+        const client = getClient();
+        if (!client) return '';
+        const eur = estimateDossierCostEur(client, n, state.jobs?.cvText.length);
+        return t('ui.jobs.offers.dossierCost', { cost: formatEur(eur, getLang()), n });
+      },
+      isPending: (id) => reportAbort.has(id),
+      reportError: (id) => reportErrors.get(id),
+      generateReport: (id) => void generateReport(id),
+      startDossiers,
+      backToCriteria: () => show('titles'),
+      newSearch: () => show('input'),
+    });
+  }
+
+  async function generateReport(id: string): Promise<void> {
+    const j = state.jobs;
+    const client = getClient();
+    const scored = j?.listings.find((s) => s.listing.id === id);
+    // A second click, a missing key or a stored report never makes a second paid request.
+    if (state.screen !== 'offers' || !j || !client || !scored || scored.report || reportAbort.has(id)) return;
+    const ac = new AbortController();
+    reportAbort.set(id, ac);
+    reportErrors.delete(id);
+    offersView()?.refreshReport(id);
+    try {
+      const text = await deps.buildReport(client, j.cvText, scored.listing, scored.rule, j.profile, state.outLang, ac.signal);
+      if (ac.signal.aborted) return;
+      scored.report = text;
+      // The saved search shares these listing objects: saving again keeps the report.
+      if (lastSaved) saveSearch(storage, lastSaved);
+    } catch (e) {
+      if (ac.signal.aborted) return;
+      // Only the kind is shown: server messages may echo request details.
+      reportErrors.set(id, e instanceof AiError ? e.kind : 'bad_response');
+    } finally {
+      if (reportAbort.get(id) === ac) reportAbort.delete(id);
+      if (!ac.signal.aborted) offersView()?.refreshReport(id);
+    }
+  }
+
+  /** "Prepare the dossiers of the ticked offers": sets them up as pending; Task 12d fills them. */
+  function startDossiers(): void {
+    const j = state.jobs;
+    if (state.screen !== 'offers' || !j || !getClient()) return;
+    const ids = j.selected.filter((id) => j.listings.some((s) => s.listing.id === id));
+    if (ids.length === 0) return;
+    // Dossiers already set up for a ticked offer are kept; the others are dropped.
+    j.dossiers = Object.fromEntries(ids.map((id) => [id, j.dossiers[id] ?? { status: 'pending' as const, inputs: { why: '', firstMove: '' } }]));
+    show('dossiers');
+  }
+
+  function buildDossiers(): ScreenView {
+    const j = state.jobs;
+    const chosen = Object.entries(j?.dossiers ?? {}).map(([id, d]) => ({
+      id,
+      title: j?.listings.find((s) => s.listing.id === id)?.listing.title ?? id,
+      status: d.status,
+    }));
+    return renderJobsDossiers(chosen, { back: () => show('offers') });
   }
 
   /** Cancel (during the run) and Start over (after it): back to screen 2, choices kept. */
@@ -945,6 +1063,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
       window.removeEventListener('drop', blockFileNavigation);
       destroyed = true;
       refineAbort?.abort();
+      abortReports();
       abortRun();
       runToken++;
       view?.destroy?.();
