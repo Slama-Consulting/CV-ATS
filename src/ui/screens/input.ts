@@ -4,6 +4,7 @@
 import { t } from '../../i18n';
 import type { Lang } from '../../types';
 import { field, h } from '../dom';
+import { renderHero3d } from '../hero3d';
 import type { AppState, ScreenView, Tab } from '../state';
 import { renderCvPicker } from './cvPicker';
 import { renderKeyPanel, type KeyActions } from './key';
@@ -42,21 +43,7 @@ export function renderInput(state: AppState, actions: InputActions): InputView {
       h('p', { class: 'hero__lead' }, t('ui.hero.points')),
       h('p', { class: 'hero__honesty' }, t('app.tagline')),
     ),
-    h(
-      'div',
-      { class: 'hero__art', 'aria-hidden': 'true' },
-      h('div', { class: 'paper paper--3' }),
-      h('div', { class: 'paper paper--2' }),
-      h(
-        'div',
-        { class: 'paper paper--1' },
-        h('span', { class: 'paper__line paper__line--title' }),
-        h('span', { class: 'paper__line' }),
-        h('span', { class: 'paper__line paper__line--short' }),
-        h('span', { class: 'paper__line' }),
-        h('span', { class: 'paper__stamp' }),
-      ),
-    ),
+    renderHero3d(),
   );
 
   // --- Tabs ---

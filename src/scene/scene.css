@@ -82,20 +82,20 @@
   margin: 0 auto;
 }
 
-@media (prefers-color-scheme: dark) {
+@media (prefers-color-scheme: dark), (prefers-color-scheme: light) {
   .scene {
-    --sc-page: #1a1714;
-    --sc-floor: #26211c;
-    --sc-corridor: #302922;
-    --sc-plank: #3c342b;
+    --sc-page: #0b1020;
+    --sc-floor: #1b2540;
+    --sc-corridor: #232d49;
+    --sc-plank: #2a3556;
     --sc-tile: rgba(255, 240, 220, 0.04);
-    --sc-wall: #b3a28a;
-    --sc-swing: rgba(179, 162, 138, 0.35);
-    --sc-ink: #f2e9dc;
-    --sc-muted: #b6a690;
-    --sc-line: rgba(242, 233, 220, 0.25);
-    --sc-accent: #f08b4c;
-    --sc-accent-soft: rgba(240, 139, 76, 0.16);
+    --sc-wall: #8fa0c8;
+    --sc-swing: rgba(143, 160, 200, 0.35);
+    --sc-ink: #f4f1ea;
+    --sc-muted: #b9c2da;
+    --sc-line: rgba(244, 241, 234, 0.25);
+    --sc-accent: #ffb347;
+    --sc-accent-soft: rgba(255, 179, 71, 0.16);
     --sc-ok: #5fb781;
     --sc-err: #ec6a58;
     --sc-err-soft: rgba(236, 106, 88, 0.18);
@@ -355,4 +355,17 @@
 }
 @keyframes sc-float {
   50% { transform: translateY(-1.5px); }
+}
+
+/* Relief: on wide screens the floor plan tilts back like a table seen from above.
+   Off for reduced motion and on phones, where the camera follows the secretary. */
+@media (min-width: 900px) and (prefers-reduced-motion: no-preference) {
+  .scene {
+    perspective: 1900px;
+  }
+  .scene__stage {
+    transform: rotateX(20deg) scale(0.97);
+    transform-origin: 50% 0;
+    filter: drop-shadow(0 36px 36px rgba(0, 0, 0, 0.55));
+  }
 }
