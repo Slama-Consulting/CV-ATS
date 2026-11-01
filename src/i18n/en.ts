@@ -22,4 +22,12 @@ export const en: Record<string, string> = {
     'The document is longer than 2 pages. Beyond that, the key points risk being skimmed or cut: tighten it to 1 or 2 pages.',
   'ats.length_short':
     'Fewer than 150 words extracted: the content may be too thin, or part of the text was not read (image, text box). Expand your duties and results.',
+
+  // --- AI reviewers (names shown in "flagged by") ---
+  'persona.recruiter': 'Rushed recruiter (30 seconds)',
+  'persona.screen': 'Automated screen (first 10 seconds)',
+  'persona.manager': 'Hiring manager',
+  'persona.ceo': 'CEO',
+  'persona.colleague': 'Teammate',
+  'persona.rival': 'Rival applicant',
 };

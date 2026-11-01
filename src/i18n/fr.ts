@@ -22,4 +22,12 @@ export const fr: Record<string, string> = {
     "Le document dépasse 2 pages. Au-delà, l'essentiel risque d'être lu trop vite ou tronqué : resserrez-le à 1 ou 2 pages.",
   'ats.length_short':
     "Moins de 150 mots extraits : le contenu est peut-être trop mince, ou une partie du texte n'a pas été lue (image, zone de texte). Développez vos missions et résultats.",
+
+  // --- Relecteurs IA (noms affichés dans « signalé par ») ---
+  'persona.recruiter': 'Recruteur pressé (30 secondes)',
+  'persona.screen': 'Lecture automatisée (10 premières secondes)',
+  'persona.manager': 'Responsable du recrutement',
+  'persona.ceo': 'PDG',
+  'persona.colleague': 'Collègue',
+  'persona.rival': 'Autre candidat',
 };

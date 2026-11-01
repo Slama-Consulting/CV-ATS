@@ -27,3 +27,8 @@ export function t(key: string, vars?: Record<string, string | number>): string {
     name in vars ? String(vars[name]) : m,
   );
 }
+
+// Lookup in a given language without touching the current UI language.
+export function tFor(lang: Lang, key: string): string {
+  return dictionaries[lang][key] ?? key;
+}
