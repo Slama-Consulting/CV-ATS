@@ -41,7 +41,7 @@ What runs locally, always: text extraction from PDF and DOCX (pdf.js, mammoth), 
 
 ## Quick start
 
-Requires Node.js 20.19+ or 22.12+ (Vite 8).
+Building needs Node.js 20.19+ or 22.12+ (Vite 8). Running the tests needs Node.js 22.22+ or 24.15+ (jsdom 30); on an older Node, `npm ci` prints an `EBADENGINE` warning and the jsdom tests may misbehave. The GitHub Pages workflow uses Node 22.
 
 ```bash
 npm ci          # install exact dependencies
