@@ -538,3 +538,66 @@ describe('I-1: a rewrite truncated twice falls back like other writer failures',
     expect(tFor('fr', `scene.error.${err.error.kind}`)).toMatch(/coupée/);
   });
 });
+
+describe('I-2: abort stops the pipeline', () => {
+  it('abort during the room calls: no later AI call, no further event, resolves', async () => {
+    const ctl = new AbortController();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const calls: CompleteOpts[] = [];
+    const client: AiClient = {
+      async complete(c) {
+        calls.push(c);
+        await gate;
+        return REVIEW('HIRE');
+      },
+      async probe() {},
+      estimateCostEur: () => 0,
+    };
+    const events: PipelineEvent[] = [];
+    const p = runPipeline(
+      { cv, offer, client, outLang: 'fr', minRoomMs: 0, sleep: instantSleep().sleep, signal: ctl.signal },
+      (e) => events.push(e),
+      async () => ({}),
+    );
+    await settle();
+    expect(calls).toHaveLength(3);
+    expect(calls.every((c) => c.signal === ctl.signal)).toBe(true);
+    const seen = events.length;
+    ctl.abort();
+    release();
+    await p;
+    expect(calls).toHaveLength(3);
+    expect(events).toHaveLength(seen);
+  });
+
+  it('abort while waiting for the answers: the rewrite is never called and the pipeline resolves', async () => {
+    const ctl = new AbortController();
+    const { client, calls } = fake();
+    const events: PipelineEvent[] = [];
+    await runPipeline(
+      { cv, offer, client, outLang: 'fr', minRoomMs: 0, sleep: instantSleep().sleep, signal: ctl.signal },
+      (e) => events.push(e),
+      () => {
+        ctl.abort();
+        return new Promise<Record<string, string>>(() => {}); // the form is gone: never answered
+      },
+    );
+    expect(calls.filter((c) => c.schemaName === undefined)).toHaveLength(0);
+    expect(events.at(-1)?.type).toBe('needs_answers');
+  });
+
+  it('an already-aborted signal makes no AI call at all', async () => {
+    const ctl = new AbortController();
+    ctl.abort();
+    const { client, calls } = fake();
+    const events: PipelineEvent[] = [];
+    await runPipeline(
+      { cv, offer, client, outLang: 'fr', minRoomMs: 0, sleep: instantSleep().sleep, signal: ctl.signal },
+      (e) => events.push(e),
+      async () => ({}),
+    );
+    expect(calls).toHaveLength(0);
+    expect(events).toHaveLength(0);
+  });
+});

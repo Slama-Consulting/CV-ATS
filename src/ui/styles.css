@@ -736,6 +736,28 @@ h1[tabindex='-1']:focus-visible {
 .scene-host {
   margin: 0 calc(-1 * var(--ui-gutter));
 }
+.run-head {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  justify-items: stretch;
+}
+.run-head .screen__lead {
+  margin-top: 8px;
+}
+.run-cancel {
+  justify-self: end;
+}
+.run-cancel[hidden] {
+  display: none;
+}
+@media (max-width: 560px) {
+  .run-head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .run-cancel {
+    justify-self: start;
+  }
+}
 .run-panel {
   margin-top: 16px;
 }

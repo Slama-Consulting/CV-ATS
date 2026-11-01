@@ -157,6 +157,7 @@ export const fr: Record<string, string> = {
   'ui.run.done': 'Analyse terminée.',
   'ui.run.seeResults': 'Voir les résultats',
   'ui.run.failed': 'L’analyse s’est interrompue avant la fin.',
+  'ui.run.cancel': 'Annuler',
   'ui.questions.title': 'Questions du rédacteur',
   'ui.questions.intro': 'Répondez pour remplacer les [À COMPLÉTER]. Laissez vide ce que vous ne savez pas : rien ne sera inventé.',
   'ui.questions.answer': 'Votre réponse',

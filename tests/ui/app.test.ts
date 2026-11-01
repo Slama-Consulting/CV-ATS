@@ -889,3 +889,55 @@ describe('stabilization: results and editor', () => {
     mo.disconnect();
   });
 });
+
+describe('I-2: cancel a running analysis', () => {
+  const hang: Script = () => new Promise<void>(() => {});
+
+  it('the running screen has a visible Cancel button that restores the input screen with the inputs kept', async () => {
+    const h = mount({ script: hang });
+    await fillAndRun(h, 'sk-ant-test');
+    const cancel = $<HTMLButtonElement>(h.root, '#cancel-run');
+    expect(cancel.textContent).toBe('Annuler');
+    expect(cancel.hidden).toBe(false);
+    cancel.click();
+    await flush();
+    expect(h.root.querySelector('#analyze-form')).not.toBeNull();
+    expect($<HTMLTextAreaElement>(h.root, '#cv-text').value).toBe(CV_TEXT);
+    expect($<HTMLTextAreaElement>(h.root, '#offer-text').value).toBe(OFFER_FR);
+    expect(h.scene.destroy).toHaveBeenCalled();
+  });
+
+  it('Cancel aborts the signal given to the pipeline; a new run gets a fresh signal', async () => {
+    const h = mount({ script: hang });
+    await fillAndRun(h, 'sk-ant-test');
+    const first = (h.pipeline.mock.calls[0][0] as PipelineInput).signal!;
+    expect(first.aborted).toBe(false);
+    $<HTMLButtonElement>(h.root, '#cancel-run').click();
+    expect(first.aborted).toBe(true);
+    launch(h);
+    await flush();
+    const second = (h.pipeline.mock.calls[1][0] as PipelineInput).signal!;
+    expect(second).not.toBe(first);
+    expect(second.aborted).toBe(false);
+  });
+
+  it('the Cancel label follows the language switch', async () => {
+    const h = mount({ script: hang });
+    await fillAndRun(h);
+    $<HTMLButtonElement>(h.root, '[data-lang="en"]').click();
+    expect($(h.root, '#cancel-run').textContent).toBe('Cancel');
+  });
+
+  it('a scene that fails to mount shows the failure panel with Start over (M-7)', async () => {
+    const h = mount({ script: hang });
+    (h.deps.mountScene as ReturnType<typeof vi.fn>).mockImplementation(() => {
+      throw new Error('no WebGL / SVG');
+    });
+    await fillAndRun(h);
+    expect($(h.root, '[role="alert"]').textContent).toContain('L’analyse s’est interrompue');
+    $<HTMLButtonElement>(h.root, '#start-over').click();
+    await flush();
+    expect(h.root.querySelector('#analyze-form')).not.toBeNull();
+    expect(h.pipeline).not.toHaveBeenCalled();
+  });
+});

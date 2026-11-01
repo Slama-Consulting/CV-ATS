@@ -49,6 +49,11 @@ export interface PipelineInput {
   uiLang?: Lang;
   /** Injectable delay (tests); defaults to a setTimeout-based sleep. */
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * Cancel / Start over. Once aborted, in-flight requests are cancelled, no new
+   * AI call is made, and the pipeline resolves without emitting anything more.
+   */
+  signal?: AbortSignal;
 }
 
 type Settled = { ok: true; result: RoomResult } | { ok: false; error: AiError };
@@ -58,6 +63,17 @@ const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 function toAiError(e: unknown): AiError {
   if (e instanceof AiError) return e;
   return new AiError('bad_response', e instanceof Error ? e.message : String(e));
+}
+
+/** A client that forwards `signal` and refuses any call once it is aborted. */
+function abortable(client: AiClient, signal: AbortSignal): AiClient {
+  return {
+    ...client,
+    complete(opts) {
+      if (signal.aborted) return Promise.reject(new AiError('network', 'aborted'));
+      return client.complete({ ...opts, signal });
+    },
+  };
 }
 
 function launchRooms(client: AiClient, cv: ExtractedDoc, offer: Offer, lang: Lang) {
@@ -132,11 +148,20 @@ export async function runPipeline(
   emit: (e: PipelineEvent) => void,
   askUser: (q: Question[]) => Promise<Record<string, string>>,
 ): Promise<void> {
-  const { cv, offer, client, outLang, minRoomMs } = input;
+  const { cv, offer, outLang, minRoomMs, signal } = input;
+  const client = input.client && signal ? abortable(input.client, signal) : input.client;
   const uiLang = input.uiLang ?? outLang;
   const sleep = input.sleep ?? defaultSleep;
   const wait = () => (minRoomMs > 0 ? sleep(minRoomMs) : Promise.resolve());
+  const aborted = () => signal?.aborted === true;
+  // Settles on abort, so a pending wait (the questions form) never keeps the pipeline alive.
+  const onAbort = new Promise<'aborted'>((resolve) => {
+    if (!signal) return;
+    if (signal.aborted) resolve('aborted');
+    else signal.addEventListener('abort', () => resolve('aborted'), { once: true });
+  });
   const send = (e: PipelineEvent) => {
+    if (aborted()) return;
     try {
       emit(e);
     } catch {
@@ -145,6 +170,7 @@ export async function runPipeline(
   };
   const before0 = { score: undefined as ScoreResult | undefined };
 
+  if (aborted()) return;
   try {
     // AI rooms start immediately, in parallel; events are still emitted in order.
     const running = client ? launchRooms(client, cv, offer, uiLang) : undefined;
@@ -152,6 +178,7 @@ export async function runPipeline(
     const okResults: RoomResult[] = [];
 
     for (const room of ROOM_ORDER) {
+      if (aborted()) return;
       send({ type: 'room_started', room });
       const minWait = wait();
 
@@ -170,6 +197,7 @@ export async function runPipeline(
           continue;
         }
         const settled = await running[room];
+        if (aborted()) return;
         if (settled.ok) {
           for (const f of settled.result.findings) {
             send({ type: 'room_progress', room, line: findingLine(f, uiLang) });
@@ -200,16 +228,20 @@ export async function runPipeline(
         }
         try {
           const questions = await askWriterQuestions(client, merged, cv, offer, outLang);
+          if (aborted()) return;
           let answers: Record<string, string> = {};
           if (questions.length > 0) {
             send({ type: 'needs_answers', questions });
             try {
-              answers = (await askUser(questions)) ?? {};
+              const got = await Promise.race([askUser(questions), onAbort]);
+              answers = got === 'aborted' ? {} : (got ?? {});
             } catch {
               answers = {};
             }
+            if (aborted()) return;
           }
           const rewritten = await rewriteCv(client, cv, offer, merged, answers, outLang, questions);
+          if (aborted()) return;
           let after: ScoreResult;
           try {
             after = await scoreRewritten(client, rewritten, offer, uiLang, before);
@@ -217,10 +249,12 @@ export async function runPipeline(
             // Scoring must never throw away a good rewrite.
             after = localOnlyScore(rewritten, offer, uiLang, before);
           }
+          if (aborted()) return;
           await minWait;
           send({ type: 'room_done', room, result: { room, verdict: 'rewritten', findings: [] } });
           send({ type: 'finished', score: after, before, cv: rewritten });
         } catch (e) {
+          if (aborted()) return;
           await minWait;
           send({ type: 'room_error', room, error: toAiError(e) });
           send({ type: 'finished', score: before, before, cv: '' });
@@ -228,6 +262,7 @@ export async function runPipeline(
       }
     }
   } catch (e) {
+    if (aborted()) return;
     // Last resort: the pipeline never rejects.
     const error = toAiError(e);
     send({ type: 'room_error', room: 'writer', error });

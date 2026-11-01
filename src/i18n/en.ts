@@ -157,6 +157,7 @@ export const en: Record<string, string> = {
   'ui.run.done': 'Review finished.',
   'ui.run.seeResults': 'See the results',
   'ui.run.failed': 'The review stopped before the end.',
+  'ui.run.cancel': 'Cancel',
   'ui.questions.title': 'Questions from the writer',
   'ui.questions.intro': 'Answer to replace the [TO COMPLETE] items. Leave blank what you do not know: nothing will be made up.',
   'ui.questions.answer': 'Your answer',

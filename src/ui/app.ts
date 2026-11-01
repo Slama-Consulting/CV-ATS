@@ -208,6 +208,13 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
   let view: ScreenView | undefined;
   let scene: SceneLike | undefined;
   let runToken = 0;
+  /** Aborts the current run's API calls (Cancel, Start over, a new run, destroy). */
+  let runAbort: AbortController | undefined;
+
+  function abortRun(): void {
+    runAbort?.abort();
+    runAbort = undefined;
+  }
 
   function show(screen: Screen, focus = true): void {
     view?.destroy?.();
@@ -405,17 +412,28 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
   }
 
   function startRun(run: RunState, client: AiClient | undefined): void {
+    abortRun();
     const token = ++runToken;
+    const abort = new AbortController();
+    runAbort = abort;
     view?.destroy?.();
     state.screen = 'running';
-    const v = renderRunning(!client);
+    const v = renderRunning(!client, restart);
     view = v;
     main.replaceChildren(v.el);
-    scene = deps.mountScene(v.sceneRoot);
     v.destroy = () => {
       scene?.destroy();
       scene = undefined;
     };
+    try {
+      scene = deps.mountScene(v.sceneRoot);
+    } catch {
+      // No scene, no run: a blank running screen would leave the user stuck.
+      focusHeading(v.heading);
+      abortRun();
+      v.showFailed(restart);
+      return;
+    }
     focusHeading(v.heading);
 
     const live = () => token === runToken;
@@ -438,7 +456,15 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     Promise.resolve()
       .then(() =>
         deps.runPipeline(
-          { cv: run.cv, offer: run.offer, client, outLang: state.outLang, minRoomMs: MIN_ROOM_MS, uiLang: getLang() },
+          {
+            cv: run.cv,
+            offer: run.offer,
+            client,
+            outLang: state.outLang,
+            minRoomMs: MIN_ROOM_MS,
+            uiLang: getLang(),
+            signal: abort.signal,
+          },
           emit,
           ask,
         ),
@@ -450,6 +476,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
   }
 
   function restart(): void {
+    abortRun();
     runToken++;
     show('input');
   }
@@ -496,6 +523,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     destroy() {
       window.removeEventListener('dragover', blockFileNavigation);
       window.removeEventListener('drop', blockFileNavigation);
+      abortRun();
       runToken++;
       view?.destroy?.();
       view = undefined;

@@ -14,15 +14,17 @@ export interface RunningView extends ScreenView {
   relabel(): void;
 }
 
-export function renderRunning(partial: boolean): RunningView {
+/** `onCancel` (Cancel button, visible while the analysis runs) goes back to the input screen. */
+export function renderRunning(partial: boolean, onCancel?: () => void): RunningView {
   const heading = h('h1', { id: 'running-heading', class: 'screen__title' });
   const intro = h('p', { class: 'screen__lead' });
   const sceneRoot = h('div', { class: 'scene-host' });
   const panel = h('div', { class: 'run-panel' });
+  const cancel = h('button', { id: 'cancel-run', type: 'button', class: 'btn btn--ghost run-cancel', onclick: () => onCancel?.() });
   const el = h(
     'section',
     { class: 'screen screen--running', 'aria-labelledby': 'running-heading' },
-    h('div', { class: 'screen__head' }, heading, intro),
+    h('div', { class: 'screen__head run-head' }, h('div', {}, heading, intro), cancel),
     sceneRoot,
     panel,
   );
@@ -40,6 +42,8 @@ export function renderRunning(partial: boolean): RunningView {
     intro.textContent = partial ? `${t('ui.run.intro')} ${t('ui.run.introPartial')}` : t('ui.run.intro');
   };
   relabelHead();
+  label(cancel, 'ui.run.cancel');
+  cancel.hidden = !onCancel;
 
   function askQuestions(questions: Question[]): Promise<Record<string, string>> {
     return new Promise((resolve) => {
@@ -81,6 +85,7 @@ export function renderRunning(partial: boolean): RunningView {
   }
 
   function showDone(onSee: () => void): void {
+    cancel.hidden = true;
     const msg = h('p', { class: 'run-done__msg' });
     const btn = h('button', { id: 'see-results', type: 'button', class: 'btn btn--primary', onclick: onSee });
     label(msg, 'ui.run.done');
@@ -90,6 +95,7 @@ export function renderRunning(partial: boolean): RunningView {
   }
 
   function showFailed(onRestart: () => void): void {
+    cancel.hidden = true;
     const msg = h('p', { class: 'form-error' });
     const btn = h('button', { id: 'start-over', type: 'button', class: 'btn btn--ghost', onclick: onRestart });
     label(msg, 'ui.run.failed');
