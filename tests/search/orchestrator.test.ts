@@ -181,7 +181,9 @@ describe('paste sources', () => {
     expect(askPaste.mock.calls.map((c) => c[1])).toEqual([ac.signal, ac.signal]);
     expect(events).toEqual([
       { type: 'links_waiting', sourceId: 'free-work' },
+      { type: 'links_skipped', sourceId: 'free-work' },
       { type: 'links_waiting', sourceId: 'apec' },
+      { type: 'links_skipped', sourceId: 'apec' },
       { type: 'scoring_started' },
       { type: 'scoring_done', count: 0 },
       { type: 'done' },
@@ -216,12 +218,45 @@ describe('paste sources', () => {
     expect(order).toEqual(['engine-start', 'engine-end', 'ask']);
   });
 
-  it('a skipped source (null) emits only links_waiting and is recorded', async () => {
+  it('a skipped source (null) emits links_waiting then links_skipped (never links_pasted) and is recorded', async () => {
     const { deps } = makeDeps();
     const { events, emit } = collector();
     const res = await runSearch(deps, { profile: profile({ sourceIds: ['apec'] }), cvText: CV }, emit, new AbortController().signal);
     expect(events.filter((e) => e.type === 'links_pasted')).toEqual([]);
+    expect(events.slice(0, 2)).toEqual([
+      { type: 'links_waiting', sourceId: 'apec' },
+      { type: 'links_skipped', sourceId: 'apec' },
+    ]);
     expect(res.pasteSkipped).toEqual(['apec']);
+  });
+
+  it('links_skipped is emitted right after the skip, before the next source is asked (exact sequence)', async () => {
+    const { deps, askPaste } = makeDeps();
+    askPaste.mockResolvedValueOnce('   ').mockResolvedValueOnce(OFFER_TEXT);
+    const { events, emit } = collector();
+    await runSearch(deps, { profile: profile({ sourceIds: ['apec', 'indeed'] }), cvText: CV }, emit, new AbortController().signal);
+    expect(events.map((e) => (e.type === 'listing' ? 'listing' : `${e.type}${'sourceId' in e ? `:${e.sourceId}` : ''}`))).toEqual([
+      'links_waiting:apec',
+      'links_skipped:apec',
+      'links_waiting:indeed',
+      'links_pasted:indeed',
+      'listing',
+      'scoring_started',
+      'scoring_done',
+      'done',
+    ]);
+  });
+
+  it('a skip interrupted by an abort emits no links_skipped', async () => {
+    const ac = new AbortController();
+    const { deps, askPaste } = makeDeps();
+    askPaste.mockImplementation(async () => {
+      ac.abort();
+      return null;
+    });
+    const { events, emit } = collector();
+    await expect(runSearch(deps, { profile: profile({ sourceIds: ['apec'] }), cvText: CV }, emit, ac.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(events).toEqual([{ type: 'links_waiting', sourceId: 'apec' }]);
   });
 
   it('without a client, a pasted text is read locally as ONE offer and no AI is called', async () => {
@@ -710,7 +745,7 @@ describe('fix round 1', () => {
       expect(res.pasteSkipped).toEqual(['apec']);
       expect(res.sourceErrors).toEqual([]);
       expect(parseMock).not.toHaveBeenCalled();
-      expect(events.map((e) => e.type)).toEqual(['links_waiting', 'scoring_started', 'scoring_done', 'done']);
+      expect(events.map((e) => e.type)).toEqual(['links_waiting', 'links_skipped', 'scoring_started', 'scoring_done', 'done']);
     }
   });
 

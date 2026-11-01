@@ -610,6 +610,66 @@ describe('parse_failed (a pasted page that could not be read)', () => {
   });
 });
 
+describe('links_skipped (a paste the user skipped or left blank)', () => {
+  beforeEach(() => setLang('fr'));
+  const waiting = (sourceId: string): SearchSceneEvent => ({ type: 'links_waiting', sourceId });
+  const skipped = (sourceId: string): SearchSceneEvent => ({ type: 'links_skipped', sourceId });
+
+  it('clears the pending paste and releases the links desk, without an error and without a finding', () => {
+    const s = run([waiting('indeed'), skipped('indeed')]);
+    expect(s.waitingPaste).toBe(false);
+    expect(s.rooms.links.status).toBe('done');
+    expect(s.rooms.links.errorReason).toBeUndefined();
+    expect(s.rooms.links.errors).toBeUndefined();
+    expect(s.rooms.links.findings).toBe(0);
+    expect(s.rooms.links.lines).toEqual(['À ouvrir : Indeed', 'Passé : Indeed']);
+    expect(s.rooms.search.errors).toBeUndefined();
+    expect(s.secretaryAt).toBe('links');
+    expect(s.folder).toBe(0);
+    expect(s.done).toBe(false);
+  });
+
+  it('the next source is asked normally after a skip, and a source started meanwhile moves the secretary on', () => {
+    let s = run([waiting('apec'), skipped('apec'), waiting('indeed')]);
+    expect(s.waitingPaste).toBe(true);
+    expect(s.rooms.links.status).toBe('active');
+    s = run([skipped('indeed'), { type: 'scoring_started' }], s);
+    expect(s.secretaryAt).toBe('scoring');
+    expect(s.rooms.links.status).toBe('done');
+  });
+
+  it('a skip is not a failure in the final verdict: engine success + skip ends done, no partial count', () => {
+    const s = run([started('free-work'), srcDone('free-work', 2), waiting('indeed'), skipped('indeed'), { type: 'done' }]);
+    expect(s.rooms.search.status).toBe('done');
+    expect(s.rooms.search.findings).toBe(1);
+    expect(s.rooms.search.errors).toBeUndefined();
+  });
+
+  it('announces it in French and English', () => {
+    expect(searchAnnouncement(skipped('indeed'))).toBe('Indeed : source passée');
+    setLang('en');
+    expect(searchAnnouncement(skipped('indeed'))).toBe('Indeed: source skipped');
+    expect(run([waiting('indeed'), skipped('indeed')]).rooms.links.lines.at(-1)).toBe('Skipped: Indeed');
+    setLang('fr');
+  });
+
+  it('DOM: the bubble disappears and the secretary leaves the paste point for the links desk', () => {
+    const root = document.createElement('div');
+    document.body.appendChild(root);
+    const scene = createSearchScene(root, { matchMedia: stubMatchMedia(true).fn });
+    scene.handle(waiting('indeed'));
+    const bubble = root.querySelector('[data-part="bubble"]')!;
+    expect(bubble.getAttribute('visibility')).toBe('visible');
+    expect(translateOf(root.querySelector('[data-part="secretary"]'))).toEqual(PASTE_POINT);
+    scene.handle(skipped('indeed'));
+    expect(bubble.getAttribute('visibility')).toBe('hidden');
+    expect(translateOf(root.querySelector('[data-part="secretary"]'))).toEqual(SPOTS.links);
+    expect(root.querySelector('[data-room="links"]')!.classList.contains('is-error')).toBe(false);
+    scene.destroy();
+    root.remove();
+  });
+});
+
 describe('source labels beyond the default catalogue', () => {
   const custom = (id: string): string | undefined => (id === 'custom-mon-site-1' ? 'Mon site' : undefined);
 

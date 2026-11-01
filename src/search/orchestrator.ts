@@ -195,6 +195,8 @@ export async function runSearch(
       check();
       if (text === null || typeof text !== 'string' || text.trim() === '') {
         pasteSkipped.push(sourceId);
+        // Releases the links desk at once (otherwise the secretary waits there until the final done).
+        safeEmit({ type: 'links_skipped', sourceId });
         continue;
       }
       safeEmit({ type: 'links_pasted', sourceId });

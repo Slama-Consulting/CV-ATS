@@ -22,6 +22,8 @@ export type SearchSceneEvent =
   | { type: 'source_error'; sourceId: string; reason: SceneSourceErrorReason }
   | { type: 'links_waiting'; sourceId: string }
   | { type: 'links_pasted'; sourceId: string }
+  /** The user skipped this source (or pasted nothing): not an error, nothing was read. */
+  | { type: 'links_skipped'; sourceId: string }
   | { type: 'scoring_started' }
   | { type: 'scoring_done'; count: number };
 
@@ -82,7 +84,7 @@ function activate(s: SceneState, room: SearchRoomId): SceneState {
 }
 
 export function reduceSearch(prev: SceneState, e: SearchSceneEvent): SceneState {
-  // waitingPaste survives every event except links_pasted and done (a source can report meanwhile).
+  // waitingPaste survives every event except links_pasted, links_skipped and done (a source can report meanwhile).
   const s: SceneState = { ...prev };
   switch (e.type) {
     case 'source_started': {
@@ -124,6 +126,12 @@ export function reduceSearch(prev: SceneState, e: SearchSceneEvent): SceneState 
       const next = addLine(withRoom(s, 'links', { status: 'done', findings: s.rooms.links.findings + 1 }), 'links', t('scene.search.line.pasted', { source: sourceLabel(e.sourceId) }));
       return { ...next, folder: s.folder + 1, waitingPaste: false };
     }
+    case 'links_skipped': {
+      // Released, not failed: no finding, no error, no folder; the secretary stops waiting.
+      const released = s.rooms.links.status === 'active' ? withRoom(s, 'links', { status: 'done' }) : s;
+      const next = addLine(released, 'links', t('scene.search.line.skipped', { source: sourceLabel(e.sourceId) }));
+      return { ...next, waitingPaste: false };
+    }
     case 'scoring_started':
       return activate(s, 'scoring');
     case 'scoring_done':
@@ -162,6 +170,8 @@ export function searchAnnouncement(e: SearchSceneEvent): string | null {
       return t('scene.search.announce.links', { source: sourceLabel(e.sourceId) });
     case 'links_pasted':
       return t('scene.search.announce.pasted', { source: sourceLabel(e.sourceId) });
+    case 'links_skipped':
+      return t('scene.search.announce.skipped', { source: sourceLabel(e.sourceId) });
     case 'scoring_started':
       return t('scene.search.announce.scoring');
     case 'scoring_done':
