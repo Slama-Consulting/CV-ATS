@@ -1527,3 +1527,75 @@ h1[tabindex='-1']:focus-visible {
     print-color-adjust: exact;
   }
 }
+
+/* --- Find missions (screens 2 and 3) --- */
+.jobs-lead {
+  margin-top: 0;
+}
+.engine-status {
+  margin-bottom: 4px;
+}
+.check-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+.check-list .check {
+  margin-top: 10px;
+  align-items: center;
+}
+.check-list .check .hint {
+  margin: 2px 0 0;
+}
+.check-list--sources .check {
+  align-items: flex-start;
+}
+.jobs-title-remove {
+  margin-left: auto;
+  min-height: 44px;
+}
+.jobs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  column-gap: 16px;
+  align-items: start;
+}
+.jobs-grid .field-group {
+  align-content: start;
+}
+.jobs-site {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ui-line);
+}
+.jobs-site > .btn {
+  margin-top: 12px;
+}
+.jobs-form .form-step + .form-step {
+  margin-top: 18px;
+}
+.jobs-summary {
+  display: block;
+}
+.jobs-summary__errors {
+  margin: 8px 0 0;
+  padding-left: 1.2em;
+}
+.jobs-summary__errors li {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.jobs-summary__errors .btn {
+  margin-top: 6px;
+}
+.paste-panel__link {
+  margin: 12px 0 0;
+}
+.jobs-offers {
+  margin: 0;
+  padding-left: 1.4em;
+}
+.jobs-offers li {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}

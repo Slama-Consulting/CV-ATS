@@ -22,6 +22,18 @@ export interface InputActions extends KeyActions {
   /** Runs the model screen's cleanup (tab left, screen rebuilt or destroyed). */
   unmountModel(): void;
   costLine(): string;
+  /** "Continue" of the jobs tab: checks the CV, then opens screen 2. */
+  jobsContinue(): void;
+}
+
+const TABS: Tab[] = ['analyze', 'model', 'jobs'];
+
+/** The engine line of the jobs tab: a status, never an error. */
+function engineLine(state: AppState): string {
+  const j = state.jobs;
+  if (!j || j.engineCheck !== 'done') return t('ui.jobs.engine.checking');
+  if (j.engine) return t('ui.jobs.engine.present', { sources: j.engine.sources.map((s) => s.label).join(', ') });
+  return t('ui.jobs.engine.absent');
 }
 
 export interface InputView extends ScreenView {
@@ -57,15 +69,25 @@ export function renderInput(state: AppState, actions: InputActions): InputView {
     { id: 'tab-model', type: 'button', role: 'tab', class: 'tab', 'aria-controls': 'panel-model' },
     t('ui.tabs.model'),
   );
-  const tablist = h('div', { class: 'tabs', role: 'tablist', 'aria-label': t('ui.tabs.label') }, tabAnalyze, tabModel);
+  const tabJobs = h(
+    'button',
+    { id: 'tab-jobs', type: 'button', role: 'tab', class: 'tab', 'aria-controls': 'panel-jobs' },
+    t('ui.tabs.jobs'),
+  );
+  const tabButtons: Record<Tab, HTMLButtonElement> = { analyze: tabAnalyze, model: tabModel, jobs: tabJobs };
+  const tablist = h('div', { class: 'tabs', role: 'tablist', 'aria-label': t('ui.tabs.label') }, tabAnalyze, tabModel, tabJobs);
   tabAnalyze.addEventListener('click', () => actions.selectTab('analyze'));
   tabModel.addEventListener('click', () => actions.selectTab('model'));
+  tabJobs.addEventListener('click', () => actions.selectTab('jobs'));
   tablist.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
     e.preventDefault();
-    const next: Tab = e.key === 'Home' ? 'analyze' : e.key === 'End' ? 'model' : state.tab === 'analyze' ? 'model' : 'analyze';
+    const i = TABS.indexOf(state.tab);
+    const n = TABS.length;
+    const next: Tab =
+      e.key === 'Home' ? TABS[0]! : e.key === 'End' ? TABS[n - 1]! : TABS[(i + (e.key === 'ArrowRight' ? 1 : n - 1)) % n]!;
     actions.selectTab(next);
-    (next === 'analyze' ? tabAnalyze : tabModel).focus();
+    tabButtons[next].focus();
   });
 
   // --- CV ---
@@ -109,9 +131,11 @@ export function renderInput(state: AppState, actions: InputActions): InputView {
   );
 
   const keyPanel = renderKeyPanel(state, actions);
+  const keyStep = keyPanel.el.querySelector('.step-num');
   const cost = h('p', { id: 'cost', class: 'cost', 'aria-live': 'polite' });
   const formError = h('p', { id: 'form-error', class: 'form-error', 'aria-live': 'assertive' });
   const launch = h('button', { id: 'launch', type: 'submit', class: 'btn btn--primary btn--wide' });
+  const formFooter = h('div', { class: 'form-footer' }, cost, formError, launch);
 
   const form = h(
     'form',
@@ -131,7 +155,7 @@ export function renderInput(state: AppState, actions: InputActions): InputView {
       field('out-lang', t('ui.outLang.label'), outLang, t('ui.outLang.hint')),
     ),
     keyPanel.el,
-    h('div', { class: 'form-footer' }, cost, formError, launch),
+    formFooter,
   );
   form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -161,18 +185,68 @@ export function renderInput(state: AppState, actions: InputActions): InputView {
     tabindex: 0,
   });
 
-  const el = h('div', { class: 'screen screen--input' }, hero, h('div', { class: 'workspace' }, tablist, panelAnalyze, panelModel));
+  // --- Jobs tab: the same CV (shared state), the same key panel (moved here), the engine line ---
+  const jobsPicker = renderCvPicker({
+    prefix: 'jcv',
+    host: state,
+    hasKey: () => state.key.trim() !== '',
+    pickFile: (f) => actions.pickFile(f),
+    removeFile: () => actions.removeFile(),
+    edited: () => actions.edited(),
+  });
+  const engineStatus = h('p', { id: 'engine-status', class: 'note note--info engine-status', 'aria-live': 'polite' });
+  const jobsError = h('p', { id: 'jobs-error', class: 'form-error', 'aria-live': 'assertive' });
+  const jobsContinue = h(
+    'button',
+    { id: 'jobs-continue', type: 'button', class: 'btn btn--primary btn--wide', onclick: () => actions.jobsContinue() },
+    t('ui.jobs.continue'),
+  );
+  const jobsKeySlot = h('div', { class: 'jobs-key' });
+  const panelJobs = h(
+    'div',
+    { id: 'panel-jobs', role: 'tabpanel', 'aria-labelledby': 'tab-jobs', class: 'tabpanel' },
+    h(
+      'div',
+      { class: 'card form jobs-form' },
+      h('p', { class: 'hint jobs-lead' }, t('ui.jobs.lead')),
+      h(
+        'fieldset',
+        { class: 'form-step' },
+        h('legend', { class: 'form-step__title' }, h('span', { class: 'step-num', 'aria-hidden': 'true' }, '1'), t('ui.cv.legend')),
+        ...jobsPicker.nodes,
+      ),
+      jobsKeySlot,
+      engineStatus,
+      h('div', { class: 'form-footer' }, jobsError, jobsContinue),
+    ),
+  );
+
+  const el = h(
+    'div',
+    { class: 'screen screen--input' },
+    hero,
+    h('div', { class: 'workspace' }, tablist, panelAnalyze, panelModel, panelJobs),
+  );
 
   function setTab(tab: Tab): void {
-    const a = tab === 'analyze';
-    tabAnalyze.setAttribute('aria-selected', String(a));
-    tabModel.setAttribute('aria-selected', String(!a));
-    tabAnalyze.tabIndex = a ? 0 : -1;
-    tabModel.tabIndex = a ? -1 : 0;
-    panelAnalyze.hidden = !a;
-    panelModel.hidden = a;
-    if (!a && !panelModel.hasChildNodes()) actions.mountModel(panelModel);
-    if (a && panelModel.hasChildNodes()) {
+    for (const k of TABS) {
+      const on = k === tab;
+      tabButtons[k].setAttribute('aria-selected', String(on));
+      tabButtons[k].tabIndex = on ? 0 : -1;
+    }
+    panelAnalyze.hidden = tab !== 'analyze';
+    panelModel.hidden = tab !== 'model';
+    panelJobs.hidden = tab !== 'jobs';
+    // One key panel, one key state: it moves to the tab that shows it.
+    if (tab === 'jobs') {
+      jobsKeySlot.appendChild(keyPanel.el);
+      if (keyStep) keyStep.textContent = '2';
+    } else if (keyPanel.el.parentNode !== form) {
+      form.insertBefore(keyPanel.el, formFooter);
+      if (keyStep) keyStep.textContent = '3';
+    }
+    if (tab === 'model' && !panelModel.hasChildNodes()) actions.mountModel(panelModel);
+    if (tab !== 'model' && panelModel.hasChildNodes()) {
       // Leaving the tab: the model screen releases its listeners; its state lives on.
       actions.unmountModel();
       panelModel.replaceChildren();
@@ -181,6 +255,12 @@ export function renderInput(state: AppState, actions: InputActions): InputView {
 
   function refresh(): void {
     picker.refresh();
+    jobsPicker.refresh();
+    const line = engineLine(state);
+    if (engineStatus.textContent !== line) engineStatus.textContent = line;
+    const je = state.jobs?.formError;
+    const jeText = je ? t(je.key, je.vars) : '';
+    if (jobsError.textContent !== jeText) jobsError.textContent = jeText;
     outLang.value = state.outLang;
     // aria-live: rewrite only on change, or screen readers re-announce it on every keystroke.
     const costText = actions.costLine();

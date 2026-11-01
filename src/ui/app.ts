@@ -9,6 +9,13 @@ import { compareKeywords } from '../core/keywords';
 import { detectLangConfident } from '../core/lang';
 import { getLang, setLang, t } from '../i18n';
 import { runPipeline, type PipelineEvent } from '../pipeline/pipeline';
+import { setSourceLabelResolver, type SearchSceneEvent } from '../scene/searchEvents';
+import { detectEngine, runEngineSearch, type EngineInfo } from '../search/engineClient';
+import { estimateSearchCostEur, runSearch, type SearchResult } from '../search/orchestrator';
+import { loadProfile, saveProfile, validateProfile } from '../search/profile';
+import { DEFAULT_SOURCES, loadCustomSources, saveCustomSources, type LinkSource } from '../search/sources';
+import { saveSearch } from '../search/store';
+import { suggestTitles, suggestTitlesWithAi } from '../search/titles';
 import { AiError, type ExtractedDoc, type Lang, type Offer } from '../types';
 import { focusHeading, h } from './dom';
 import { currentCvText, formatEur, loadCvFile, oversizeCv, resolveCvInput } from './cvInput';
@@ -18,13 +25,21 @@ import { addEntry, clearHistory, historyEnabled, loadHistory, offerLabel, remove
 import { renderEditor } from './screens/editor';
 import { renderHistory } from './screens/history';
 import { renderInput, type InputView } from './screens/input';
+import { renderJobsOffers } from './screens/jobsOffers';
+import { renderJobsSearch, sourceHref, type JobsSearchView, type SearchSummary } from './screens/jobsSearch';
+import { MAX_TITLES, jobsCatalogue, renderJobsTitles, type JobsTitlesView } from './screens/jobsTitles';
 import { renderResults } from './screens/results';
 import { renderRunning, type RunningView } from './screens/running';
-import { mountScene } from './screens/scene';
-import type { AppState, Msg, RunState, Screen, ScreenView, Tab } from './state';
+import { createSearchScene, mountScene } from './screens/scene';
+import type { AppState, JobsState, Msg, RunState, Screen, ScreenView, Tab } from './state';
 
 export interface SceneLike {
   handle(e: PipelineEvent): void;
+  destroy(): void;
+}
+
+export interface SearchSceneLike {
+  handle(e: SearchSceneEvent): void;
   destroy(): void;
 }
 
@@ -40,6 +55,12 @@ export interface AppDeps {
   confirm(message: string): boolean;
   /** May throw (private mode, blocked storage): every access is guarded. */
   storage(): Storage | undefined;
+  // --- "Find missions" (optional so existing callers keep compiling; defaults are the real ones) ---
+  runSearch?: typeof runSearch;
+  /** Never rejects visibly: a failure means "no engine". */
+  detectEngine?(): Promise<EngineInfo | undefined>;
+  runEngineSearch?: typeof runEngineSearch;
+  mountSearchScene?(root: HTMLElement): SearchSceneLike;
 }
 
 export interface AppContext {
@@ -67,6 +88,8 @@ export function registerModelCvScreen(mount: ModelCvMount | undefined): void {
 
 export const KEY_STORAGE = 'cvpanel.apiKey';
 export const MIN_ROOM_MS = 1500;
+/** Minimum time of a search step (spec section 8), handed to the orchestrator. */
+export const MIN_STEP_MS = 600;
 
 // Cost estimate, an UPPER bound shown as "up to": 3 review rooms + 3 re-check
 // rooms (1500 output tokens each) + the writer's questions (1000) + the rewrite,
@@ -110,8 +133,12 @@ function isLinkPaste(text: string): boolean {
   return links > 0 && tokens.length - links <= MAX_WORDS_WITH_LINK;
 }
 
-function defaultDeps(): AppDeps {
+function defaultDeps(): Required<AppDeps> {
   return {
+    runSearch,
+    detectEngine: () => detectEngine(),
+    runEngineSearch,
+    mountSearchScene: (root) => createSearchScene(root),
     createClient,
     runPipeline,
     extractDocument: (f) => extractDocument(f),
@@ -125,7 +152,7 @@ function defaultDeps(): AppDeps {
 }
 
 export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { destroy(): void } {
-  const deps: AppDeps = { ...defaultDeps(), ...partial };
+  const deps = { ...defaultDeps(), ...partial } as Required<AppDeps>;
 
   const store = {
     get(): string | null {
@@ -244,11 +271,14 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
 
   function show(screen: Screen, focus = true): void {
     view?.destroy?.();
+    // The AI title request belongs to screen 2: leaving it (not re-rendering it) cancels it.
+    if (screen !== 'titles') refineAbort?.abort();
     state.screen = screen;
     view = build(screen);
     historyBtn.disabled = screen === 'running';
     main.replaceChildren(view.el);
     if (focus) focusHeading(view.heading);
+    if (screen === 'input' && state.tab === 'jobs') checkEngine();
   }
 
   // --- History (this browser only) ---
@@ -317,7 +347,13 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
         setHistoryEnabled(storage, on);
         refresh();
       },
-      back: () => show((cameFrom === 'results' || cameFrom === 'editor') && state.run?.result ? cameFrom : 'input'),
+      back: () =>
+        show(
+          ((cameFrom === 'results' || cameFrom === 'editor') && state.run?.result) ||
+            ((cameFrom === 'titles' || cameFrom === 'offers') && state.jobs)
+            ? cameFrom
+            : 'input',
+        ),
     });
   }
 
@@ -337,7 +373,9 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
         restart,
       });
     }
-    throw new Error(`screen ${screen} is built by startRun`);
+    if (screen === 'titles') return buildTitles();
+    if (screen === 'offers') return renderJobsOffers(state.jobs?.listings ?? [], { back: () => show('titles') });
+    throw new Error(`screen ${screen} is built by startRun / startSearch, or not built yet`);
   }
 
   function inputView(): InputView | undefined {
@@ -358,6 +396,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
       },
       edited: () => {
         if (state.formError) state.formError = undefined;
+        if (state.jobs?.formError) state.jobs.formError = undefined;
         refreshInput();
       },
       setOutLang: (l) => {
@@ -366,6 +405,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
       },
       submit,
       selectTab,
+      jobsContinue,
       mountModel,
       unmountModel,
       costLine,
@@ -390,6 +430,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
   function selectTab(tab: Tab): void {
     state.tab = tab;
     inputView()?.setTab(tab);
+    if (tab === 'jobs') checkEngine();
   }
 
   let modelCleanup: (() => void) | undefined;
@@ -588,6 +629,274 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     deps.exportPdf(renderMarkdown(state.editorText).outerHTML);
   }
 
+  // --- Find missions (tab, screen 2 "titles", screen 3 "searching") ---
+  let destroyed = false;
+  let refineAbort: AbortController | undefined;
+  let searchScene: SearchSceneLike | undefined;
+  /** The run that set the source label resolver; only that run (or its screen) clears it. */
+  let resolverOwner = 0;
+
+  function ensureJobs(): JobsState {
+    if (state.jobs) return state.jobs;
+    const profile = loadProfile(storage);
+    if (profile.sourceIds.length === 0) profile.sourceIds = DEFAULT_SOURCES.filter((s) => s.freelance).map((s) => s.id);
+    state.jobs = {
+      profile,
+      titlesSuggested: [],
+      customSources: loadCustomSources(storage),
+      listings: [],
+      selected: [],
+      dossiers: {},
+      cvText: '',
+      engineCheck: 'idle',
+      titlesReady: false,
+      refining: false,
+      drafts: { title: '', siteLabel: '', siteUrl: '' },
+    };
+    return state.jobs;
+  }
+
+  /** Asks the local engine once, when the tab is first opened. Its absence is a status, not an error. */
+  function checkEngine(): void {
+    const j = ensureJobs();
+    if (j.engineCheck !== 'idle') return;
+    j.engineCheck = 'checking';
+    refreshInput();
+    Promise.resolve()
+      .then(() => deps.detectEngine())
+      .then(
+        (info) => (info && info.sources.length > 0 ? { sources: info.sources.map((s) => ({ id: s.id, label: s.label })) } : undefined),
+        () => undefined,
+      )
+      .then((engine) => {
+        if (destroyed) return;
+        j.engine = engine;
+        j.engineCheck = 'done';
+        refreshInput();
+      });
+  }
+
+  function jobsContinue(): void {
+    if (state.screen !== 'input') return;
+    const j = ensureJobs();
+    const cv = resolveCvInput(state.cvFile, state.cvText, { file: 'jcv-file', text: 'jcv-text' });
+    if ('error' in cv) {
+      j.formError = cv.error;
+      refreshInput();
+      if (cv.error.field) root.querySelector<HTMLElement>(`#${cv.error.field}`)?.focus();
+      return;
+    }
+    j.formError = undefined;
+    j.cvText = cv.doc.text;
+    if (!j.titlesReady) {
+      // Profile titles ∪ titles inferred from the CV, all preselected, at most 10.
+      const merged: string[] = [];
+      for (const title of [...j.profile.titles, ...suggestTitles(j.cvText, state.outLang)]) {
+        if (merged.length >= MAX_TITLES) break;
+        if (!merged.some((m) => m.toLowerCase() === title.toLowerCase())) merged.push(title);
+      }
+      j.titlesSuggested = merged;
+      j.profile.titles = [...merged];
+      j.titlesReady = true;
+    }
+    show('titles');
+  }
+
+  function titlesView(): JobsTitlesView | undefined {
+    return state.screen === 'titles' ? (view as JobsTitlesView) : undefined;
+  }
+
+  function buildTitles(): JobsTitlesView {
+    return renderJobsTitles(state, {
+      hasKey: () => getClient() !== undefined,
+      refine: () => void refineTitles(),
+      saveCustomSources: (list) => saveCustomSources(storage, list),
+      costLine: jobsCostLine,
+      launch: startSearch,
+      back: () => show('input'),
+    });
+  }
+
+  async function refineTitles(): Promise<void> {
+    const j = state.jobs;
+    const client = getClient();
+    if (!j || !client || j.refining) return;
+    const ac = new AbortController();
+    refineAbort = ac;
+    j.refining = true;
+    j.titlesMsg = { key: 'ui.jobs.titles.refining' };
+    titlesView()?.update();
+    try {
+      const titles = await suggestTitlesWithAi(client, j.cvText, state.outLang, ac.signal);
+      if (ac.signal.aborted) return;
+      let added = 0;
+      for (const title of titles) {
+        if (j.titlesSuggested.length >= MAX_TITLES) break;
+        if (j.titlesSuggested.some((x) => x.toLowerCase() === title.toLowerCase())) continue;
+        j.titlesSuggested.push(title);
+        j.profile.titles = j.titlesSuggested.filter((x) => x === title || j.profile.titles.includes(x));
+        added++;
+      }
+      j.titlesMsg = { key: 'ui.jobs.titles.refined', vars: { n: added } };
+    } catch {
+      // Never blocking: the local proposals stay usable.
+      if (!ac.signal.aborted) j.titlesMsg = { key: 'ui.jobs.titles.refineFailed' };
+    } finally {
+      if (refineAbort === ac) refineAbort = undefined;
+      j.refining = false;
+      if (!ac.signal.aborted) titlesView()?.update();
+    }
+  }
+
+  /** Checked sources that will be pasted (not read by the engine): the only paid parsing. */
+  function pasteSourceCount(j: JobsState): number {
+    const engineIds = new Set(j.engine?.sources.map((s) => s.id) ?? []);
+    const catalogue = jobsCatalogue(j);
+    return j.profile.sourceIds.filter((id) => {
+      const s = catalogue.find((x) => x.id === id);
+      return s !== undefined && !(s.kind === 'engine' && engineIds.has(id));
+    }).length;
+  }
+
+  function jobsCostLine(): string {
+    const client = getClient();
+    const j = state.jobs;
+    if (!client || !j) return t('ui.jobs.cost.free');
+    const eur = estimateSearchCostEur(client, { pasteSources: pasteSourceCount(j), listings: 0, reports: j.profile.maxReports });
+    return t('ui.jobs.cost.estimate', { cost: formatEur(eur, getLang()) });
+  }
+
+  function setResolver(token: number, catalogue: readonly LinkSource[]): void {
+    resolverOwner = token;
+    setSourceLabelResolver((id) => catalogue.find((s) => s.id === id)?.label);
+  }
+
+  function clearResolver(token: number): void {
+    if (resolverOwner !== token) return;
+    resolverOwner = 0;
+    setSourceLabelResolver(undefined);
+  }
+
+  function summaryOf(result: SearchResult, catalogue: readonly LinkSource[], titles: string[]): SearchSummary {
+    const find = (id: string) => catalogue.find((s) => s.id === id);
+    return {
+      count: result.listings.length,
+      errors: result.sourceErrors.map((e) => ({
+        label: find(e.sourceId)?.label ?? e.sourceId,
+        reason: e.reason,
+        href: sourceHref(find(e.sourceId), titles)?.href,
+      })),
+      skipped: result.pasteSkipped.map((id) => find(id)?.label ?? id),
+      reportErrors: result.reportErrors.length,
+    };
+  }
+
+  /** "Confirm and start the search": the only way a search starts. */
+  function startSearch(): void {
+    // A second click (or a click on a detached button) never starts a second search.
+    if (state.screen !== 'titles' || !state.jobs) return;
+    const j = state.jobs;
+    const catalogue = jobsCatalogue(j);
+    const sourceIds = j.profile.sourceIds.filter((id) => catalogue.some((s) => s.id === id));
+    const titles = j.profile.titles.filter((x) => j.titlesSuggested.includes(x));
+    const refusal: Msg | undefined =
+      titles.length === 0 ? { key: 'ui.jobs.error.noTitle' } : sourceIds.length === 0 ? { key: 'ui.jobs.error.noSource' } : undefined;
+    j.launchMsg = refusal;
+    if (refusal) {
+      titlesView()?.update();
+      return;
+    }
+    j.profile = validateProfile({ ...j.profile, titles, sourceIds });
+    saveProfile(storage, j.profile);
+    const profile = j.profile;
+    const client = getClient();
+
+    abortRun();
+    const token = ++runToken;
+    const abort = new AbortController();
+    runAbort = abort;
+    view?.destroy?.();
+    refineAbort?.abort();
+    state.screen = 'searching';
+    historyBtn.disabled = true;
+    const v = renderJobsSearch(restartSearch);
+    view = v;
+    main.replaceChildren(v.el);
+    setResolver(token, catalogue);
+    v.destroy = () => {
+      v.closePaste();
+      searchScene?.destroy();
+      searchScene = undefined;
+      clearResolver(token);
+    };
+    const mountFresh = (): void => {
+      try {
+        searchScene = deps.mountSearchScene(v.sceneRoot);
+      } catch {
+        // The floor is decoration: the paste panel and the summary still work without it.
+        searchScene = undefined;
+      }
+    };
+    mountFresh();
+    focusHeading(v.heading);
+
+    const live = () => token === runToken;
+    const emit = (e: SearchSceneEvent) => {
+      if (live()) searchScene?.handle(e);
+    };
+
+    Promise.resolve()
+      .then(() =>
+        deps.runSearch(
+          {
+            engine: j.engine ? { sources: j.engine.sources, run: deps.runEngineSearch } : undefined,
+            client,
+            askPaste: (id, signal) => (live() ? v.askPaste(catalogue.find((s) => s.id === id), id, profile.titles, signal) : Promise.resolve(null)),
+            catalogue,
+            minStepMs: MIN_STEP_MS,
+            lang: state.outLang,
+          },
+          { profile, cvText: j.cvText },
+          emit,
+          abort.signal,
+        ),
+      )
+      .then(
+        (result) => {
+          if (!live()) return;
+          if (runAbort === abort) runAbort = undefined;
+          j.searchResult = result;
+          j.listings = result.listings;
+          j.selected = [];
+          j.dossiers = {};
+          saveSearch(storage, { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, at: Date.now(), profile, listings: result.listings });
+          v.showSummary(summaryOf(result, catalogue, profile.titles), {
+            offers: result.listings.length > 0 ? () => show('offers') : undefined,
+            restart: restartSearch,
+          });
+          historyBtn.disabled = false;
+        },
+        () => {
+          if (!live()) return;
+          if (runAbort === abort) runAbort = undefined;
+          // No `done` follows a rejection: the floor is reset by hand (fresh, idle scene).
+          searchScene?.destroy();
+          searchScene = undefined;
+          mountFresh();
+          v.showFailed(restartSearch);
+          historyBtn.disabled = false;
+        },
+      )
+      .finally(() => clearResolver(token));
+  }
+
+  /** Cancel (during the run) and Start over (after it): back to screen 2, choices kept. */
+  function restartSearch(): void {
+    abortRun();
+    runToken++;
+    show('titles');
+  }
+
   // --- Language ---
   function switchLang(l: Lang): void {
     if (l === getLang()) return;
@@ -595,6 +904,9 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     relabelShell();
     if (state.screen === 'running') {
       (view as RunningView).relabel();
+    } else if (state.screen === 'searching') {
+      // The scene and the pending paste (with what was typed) are kept.
+      (view as JobsSearchView).relabel();
     } else {
       if (!state.outLangTouched) state.outLang = defaultOutLang();
       show(state.screen, false);
@@ -624,6 +936,8 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     destroy() {
       window.removeEventListener('dragover', blockFileNavigation);
       window.removeEventListener('drop', blockFileNavigation);
+      destroyed = true;
+      refineAbort?.abort();
       abortRun();
       runToken++;
       view?.destroy?.();

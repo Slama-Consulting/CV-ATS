@@ -1,8 +1,47 @@
 import type { ScoreResult } from '../core/score';
+import type { LetterInputs } from '../dossier/letter';
+import type { SearchResult } from '../search/orchestrator';
+import type { LinkSource } from '../search/sources';
+import type { ScoredListing, SearchProfile } from '../search/types';
 import type { AiErrorKind, ExtractedDoc, Finding, Lang, Offer } from '../types';
 
-export type Screen = 'input' | 'running' | 'results' | 'editor' | 'history';
-export type Tab = 'analyze' | 'model';
+export type Screen = 'input' | 'running' | 'results' | 'editor' | 'history' | 'titles' | 'searching' | 'offers' | 'dossiers';
+export type Tab = 'analyze' | 'model' | 'jobs';
+
+export interface DossierState {
+  status: 'pending' | 'done' | 'error';
+  cv?: string;
+  letter?: string;
+  inputs: LetterInputs;
+  cvError?: AiErrorKind;
+  letterError?: AiErrorKind;
+}
+
+/** The "find missions" journey: screens 2 to 6 keep their choices here (language switch, Back, Start over). */
+export interface JobsState {
+  profile: SearchProfile;
+  /** Titles shown as checkboxes (profile titles ∪ suggestions ∪ added), at most 10; checked = profile.titles. */
+  titlesSuggested: string[];
+  customSources: LinkSource[];
+  /** Set when the local engine answered; absent = link and paste mode. */
+  engine?: { sources: { id: string; label: string }[] };
+  listings: ScoredListing[];
+  selected: string[];
+  dossiers: Record<string, DossierState>;
+  searchResult?: SearchResult;
+  // --- screen state (not saved) ---
+  /** The CV text resolved by "Continue". */
+  cvText: string;
+  engineCheck: 'idle' | 'checking' | 'done';
+  /** The title list was built from the CV (once, on the first Continue). */
+  titlesReady: boolean;
+  refining: boolean;
+  titlesMsg?: Msg;
+  siteMsg?: Msg;
+  launchMsg?: Msg;
+  formError?: Msg & { field?: string };
+  drafts: { title: string; siteLabel: string; siteUrl: string };
+}
 
 /** A translatable message: re-rendered in the current language on every toggle. */
 export interface Msg {
@@ -46,6 +85,7 @@ export interface AppState {
   formError?: Msg & { field?: string };
   run?: RunState;
   editorText: string;
+  jobs?: JobsState;
 }
 
 /** What every screen returns to the shell. */

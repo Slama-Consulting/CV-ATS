@@ -77,6 +77,8 @@ export function renderCvPicker(o: CvPickerOpts): CvPicker {
   });
 
   function refresh(): void {
+    // Two pickers can share one host (analysis and jobs tabs): show the text typed in the other one.
+    if (text.value !== o.host.cvText && text.ownerDocument.activeElement !== text) text.value = o.host.cvText;
     const s = cvStatus(o.host.cvFile, o.hasKey());
     status.textContent = s.text;
     status.className = `file-status${s.tone ? ` file-status--${s.tone}` : ''}`;
