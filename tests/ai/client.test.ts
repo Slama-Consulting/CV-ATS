@@ -81,3 +81,45 @@ describe('probe', () => {
     expect(await kindOf(createClient('k').probe())).toBe('bad_response');
   });
 });
+
+describe('complete: JSON instruction only with schemaName', () => {
+  function okResponse(): Response {
+    return new Response(
+      JSON.stringify({
+        id: 'msg_1', type: 'message', role: 'assistant', model: 'm',
+        content: [{ type: 'text', text: 'ok' }],
+        stop_reason: 'end_turn', stop_sequence: null,
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  }
+
+  function recordSystem(): { systems: string[] } {
+    const systems: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { system?: string };
+        systems.push(String(body.system ?? ''));
+        return okResponse();
+      }),
+    );
+    return { systems };
+  }
+
+  it('without schemaName the system prompt is sent unchanged (no JSON instruction)', async () => {
+    const { systems } = recordSystem();
+    await createClient('k').complete({ system: 'Écris du Markdown.', user: 'cv', maxTokens: 10 });
+    expect(systems).toEqual(['Écris du Markdown.']);
+    expect(systems[0]).not.toMatch(/json/i);
+  });
+
+  it('with schemaName a JSON instruction naming the schema is appended', async () => {
+    const { systems } = recordSystem();
+    await createClient('k').complete({ system: 'Analyse.', user: 'cv', schemaName: 'room_review', maxTokens: 10 });
+    expect(systems[0].startsWith('Analyse.')).toBe(true);
+    expect(systems[0]).toMatch(/JSON/);
+    expect(systems[0]).toContain('room_review');
+  });
+});

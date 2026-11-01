@@ -208,11 +208,12 @@ describe('runPipeline with a client', () => {
       (e) => events.push(e),
       async (q) => {
         expect(q).toEqual([{ id: 'q1', question: 'Quel résultat ?' }]);
-        rewritesAtAsk = calls.filter((c) => c.schemaName === 'rewritten_cv').length;
+        rewritesAtAsk = calls.filter((c) => c.schemaName === undefined && /réécris un CV/.test(c.system)).length;
         return {};
       },
     );
     expect(rewritesAtAsk).toBe(0);
+    expect(calls.filter((c) => c.schemaName === undefined && /réécris un CV/.test(c.system)).length).toBeGreaterThan(0);
     const types = events.map((e) => e.type);
     expect(types.indexOf('needs_answers')).toBeLessThan(types.indexOf('finished'));
     expect((events.at(-1) as Fin).cv).not.toBe('');

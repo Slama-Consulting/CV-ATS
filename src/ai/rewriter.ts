@@ -127,8 +127,10 @@ export async function rewriteCv(
     fenceUntrusted('answers', answersText(answers, questions, outLang)),
   ].join('\n\n');
   const system = rewriteSystem(outLang);
+  // No schemaName: the reply is Markdown, not JSON (schemaName makes the
+  // client append a "reply with JSON" instruction to the system prompt).
   const ask = async (user: string): Promise<string> =>
-    stripFences(await client.complete({ system, user, schemaName: 'rewritten_cv', maxTokens: 4000 }));
+    stripFences(await client.complete({ system, user, maxTokens: 4000 }));
 
   let out = await ask(base);
   let inventions = findInventions(cvText, out, answers, offerCtx);
