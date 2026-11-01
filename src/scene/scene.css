@@ -17,6 +17,15 @@
   --sc-err-soft: rgba(196, 71, 58, 0.16);
   --sc-key: #8b857d;
   --sc-paper: #fffdf8;
+  /* Text tokens, each checked >= 4.5:1 against its surface (tests/scene/contrast.test.ts). */
+  --sc-on-paper: #2e2721;
+  --sc-key-pill-ink: #5c5650;
+  --sc-key-ink: #5c5650;
+  --sc-key-floor: #e4e1dc;
+  --sc-err-pill: #b03a2e;
+  --sc-on-err: #ffffff;
+  --sc-ok-pill: #2f7a4d;
+  --sc-on-ok: #ffffff;
   --sc-shadow: rgba(70, 45, 20, 0.16);
   --sc-shadow-soft: rgba(70, 45, 20, 0.12);
   --sc-wood: #c99560;
@@ -92,6 +101,14 @@
     --sc-err-soft: rgba(236, 106, 88, 0.18);
     --sc-key: #6f6a64;
     --sc-paper: #efe7da;
+    --sc-on-paper: #2e2721;
+    --sc-key-pill-ink: #4f4a44;
+    --sc-key-ink: #cfc8be;
+    --sc-key-floor: #34312e;
+    --sc-err-pill: #9e3326;
+    --sc-on-err: #ffffff;
+    --sc-ok-pill: #256a41;
+    --sc-on-ok: #ffffff;
     --sc-shadow: rgba(0, 0, 0, 0.35);
     --sc-shadow-soft: rgba(0, 0, 0, 0.4);
     --sc-wood: #8f6844;
@@ -244,16 +261,16 @@
 .room__art,
 .room .sc-rt { transition: opacity 0.4s ease, filter 0.4s ease; }
 .room.is-needs_key .room__art { filter: grayscale(1); opacity: 0.4; }
-.room.is-needs_key .sc-rt { filter: grayscale(1); opacity: 0.7; }
+.room.is-needs_key .sc-rt { fill: var(--sc-key-floor); }
 .room.is-needs_key .sc-name,
-.room.is-needs_key .sc-sub { fill: var(--sc-key); }
+.room.is-needs_key .sc-sub { fill: var(--sc-key-ink); }
 .room.is-error .sc-rt { fill: var(--sc-err-soft); }
 .room.is-error .room__glow { opacity: 1; fill: none; stroke: var(--sc-err); }
 
 .room__status-bg { fill: var(--sc-paper); stroke: var(--sc-key); stroke-width: 1; }
-.room__status-text { fill: var(--sc-key); font-size: 8px; font-weight: 700; }
-.room.is-error .room__status-bg { fill: var(--sc-err); stroke: none; }
-.room.is-error .room__status-text { fill: var(--sc-paper); }
+.room__status-text { fill: var(--sc-key-pill-ink); font-size: 8px; font-weight: 700; }
+.room.is-error .room__status-bg { fill: var(--sc-err-pill); stroke: none; }
+.room.is-error .room__status-text { fill: var(--sc-on-err); }
 
 /* Live ticker (HTML inside foreignObject) */
 .room__ticker { opacity: 0; transition: opacity 0.3s ease; }
@@ -266,9 +283,10 @@
   gap: 1.5px;
   overflow: hidden;
   font: 600 6.4px/1.3 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  color: var(--sc-ink);
+  color: var(--sc-on-paper);
 }
 .scene-ticker p {
+  flex: none;
   margin: 0;
   padding: 1.4px 3px;
   border-radius: 2.5px;
@@ -277,16 +295,14 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  opacity: 0.55;
 }
-.scene-ticker p:nth-last-child(-n + 2) { opacity: 1; }
 .scene-ticker p.is-new { border-left: 1.4px solid var(--sc-accent); }
 
 /* Actors ----------------------------------------------------------------- */
 .scene__bubble-bg { fill: var(--sc-paper); stroke: var(--sc-accent); stroke-width: 1; }
-.scene__bubble-text { fill: var(--sc-ink); font-size: 8px; font-weight: 700; }
-.scene__badge-bg { fill: var(--sc-ok); }
-.scene__badge-text { fill: #fff; font-size: 8.5px; font-weight: 800; letter-spacing: 0.02em; }
+.scene__bubble-text { fill: var(--sc-on-paper); font-size: 8px; font-weight: 700; }
+.scene__badge-bg { fill: var(--sc-ok-pill); }
+.scene__badge-text { fill: var(--sc-on-ok); font-size: 8.5px; font-weight: 800; letter-spacing: 0.02em; }
 
 /* Caption under the plan: the active room and its latest findings, readable size. */
 .scene__caption {

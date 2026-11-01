@@ -21,6 +21,12 @@ export function routeBetween(from: Point, to: Point): Point[] {
   return pts;
 }
 
+/** Transform suffix for a segment: mirrored when walking left, null when x does not change. */
+export function facingFor(from: Point, to: Point): '' | ' scale(-1 1)' | null {
+  if (Math.abs(to.x - from.x) < 0.5) return null;
+  return to.x < from.x ? ' scale(-1 1)' : '';
+}
+
 export interface Secretary {
   readonly el: SVGGElement;
   position(): Point;
@@ -132,10 +138,13 @@ export function createSecretary(doc: Document, parent: SVGGElement, o: Secretary
       let total = 0;
       for (const p of route) {
         const d = Math.hypot(p.x - prev.x, p.y - prev.y);
-        const left = p.x < prev.x;
-        tl.add(() => {
-          if (p.x !== prev.x) facing = left ? ' scale(-1 1)' : '';
-        }, total / SPEED);
+        const face = facingFor(prev, p);
+        if (face !== null) {
+          tl.add(() => {
+            facing = face;
+            renderBob();
+          }, total / SPEED);
+        }
         tl.to(pos, { x: p.x, y: p.y, duration: d / SPEED, ease: 'none', onUpdate: render }, total / SPEED);
         total += d;
         prev = p;

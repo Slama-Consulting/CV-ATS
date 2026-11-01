@@ -66,7 +66,13 @@ export function startDemoPage(root: HTMLElement = document.getElementById('app')
   const start = () => {
     cancel();
     scene?.destroy();
-    scene = mountScene(root);
+    // ?instant=1 forces reduced motion (handy when the tab is throttled in the background).
+    const instant = params.get('instant') === '1';
+    const mm = (q: string) =>
+      instant && q.includes('reduce')
+        ? ({ ...window.matchMedia(q), matches: true, media: q, addEventListener() {}, removeEventListener() {} } as MediaQueryList)
+        : window.matchMedia(q);
+    scene = mountScene(root, undefined, { matchMedia: mm });
     cancel = runDemo(scene, demoEvents(variant), stepMs);
   };
   document.getElementById('replay')?.addEventListener('click', start);

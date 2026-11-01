@@ -19,6 +19,7 @@ import {
 import {
   ROOM_ORDER,
   announcement,
+  errorLabel,
   initialState,
   reduce,
   roomName,
@@ -41,6 +42,9 @@ export interface SceneOptions {
 const REDUCED_Q = '(prefers-reduced-motion: reduce)';
 const NARROW_Q = '(max-width: 899.98px)';
 const CAPTION_LINES = 2;
+/** Lines drawn inside the room (state keeps MAX_LINES; the caption shows its own). */
+export const TICKER_LINES = 3;
+const mounted = new WeakMap<HTMLElement, Scene>();
 let uidCounter = 0;
 
 function fallbackMatchMedia(query: string): MediaQueryList {
@@ -65,11 +69,12 @@ function defaultMatchMedia(): (q: string) => MediaQueryList {
 function renderTicker(box: HTMLElement, next: RoomState): void {
   const doc = box.ownerDocument;
   // One progress event appends one line: the newest slides in.
+  const shown = next.lines.slice(-TICKER_LINES);
   box.replaceChildren(
-    ...next.lines.map((line, i) => {
+    ...shown.map((line, i) => {
       const p = doc.createElement('p');
       p.textContent = line;
-      if (i === next.lines.length - 1) p.className = 'is-new';
+      if (i === shown.length - 1) p.className = 'is-new';
       return p;
     }),
   );
@@ -78,11 +83,13 @@ function renderTicker(box: HTMLElement, next: RoomState): void {
 function renderStatus(view: FloorPlan['rooms'][RoomId], room: RoomId, s: RoomState): void {
   const cx = roomRect(room).x + roomRect(room).w / 2;
   if (s.status === 'needs_key') setPill(view.statusBg, view.statusText, t('scene.needsKey'), cx, 8);
-  else if (s.status === 'error') setPill(view.statusBg, view.statusText, t(`scene.error.${s.errorKind ?? 'bad_response'}`), cx, 8);
+  else if (s.status === 'error') setPill(view.statusBg, view.statusText, errorLabel(s.errorKind), cx, 8);
   else view.statusText.textContent = '';
 }
 
 export function createScene(root: HTMLElement, opts: SceneOptions = {}): Scene {
+  // One scene per root: a second mount replaces the first cleanly.
+  mounted.get(root)?.destroy();
   const doc = root.ownerDocument;
   const mm = opts.matchMedia ?? defaultMatchMedia();
   const reducedMql = mm(REDUCED_Q);
@@ -238,7 +245,7 @@ export function createScene(root: HTMLElement, opts: SceneOptions = {}): Scene {
     }
   }
 
-  return {
+  const scene: Scene = {
     get state() {
       return state;
     },
@@ -261,8 +268,11 @@ export function createScene(root: HTMLElement, opts: SceneOptions = {}): Scene {
       secretary.destroy();
       camera.destroy();
       section.remove();
+      if (mounted.get(root) === scene) mounted.delete(root);
     },
   };
+  mounted.set(root, scene);
+  return scene;
 }
 
 /** Mounts the scene in `root`; `onReady` receives it once it is in the DOM. */

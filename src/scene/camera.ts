@@ -55,17 +55,29 @@ export function createCamera(
   const view: Rect = { ...FULL_VIEW };
   let tween: gsap.core.Tween | null = null;
 
-  const apply = () => svg.setAttribute('viewBox', `${view.x} ${view.y} ${view.w} ${view.h}`);
-  const target = () => {
+  // Stage size is cached (track() runs every frame); re-measured on resize/mode change.
+  let size = { w: 0, h: 0 };
+  const measure = () => {
     const box = stage.getBoundingClientRect();
-    return computeViewBox(box.width, box.height, at, narrow);
+    size = { w: box.width, h: box.height };
   };
+  measure();
+  const apply = () => svg.setAttribute('viewBox', `${view.x} ${view.y} ${view.w} ${view.h}`);
+  const target = () => computeViewBox(size.w, size.h, at, narrow);
   const snap = () => {
     tween?.kill();
     tween = null;
     Object.assign(view, target());
     apply();
   };
+
+  const refresh = () => {
+    measure();
+    snap();
+  };
+  const observer =
+    typeof ResizeObserver === 'function' ? new ResizeObserver(() => refresh()) : null;
+  observer?.observe(stage);
 
   return {
     focus(p) {
@@ -80,10 +92,12 @@ export function createCamera(
     },
     setNarrow(n) {
       narrow = n;
+      measure();
       snap();
     },
-    refresh: snap,
+    refresh,
     destroy() {
+      observer?.disconnect();
       tween?.kill();
       tween = null;
     },

@@ -91,6 +91,13 @@ export function reduce(prev: SceneState, e: PipelineEvent): SceneState {
   }
 }
 
+const ERROR_KINDS: readonly string[] = ['invalid_key', 'no_credit', 'rate_limit', 'network', 'bad_response'];
+
+/** Short label of an error kind; unknown kinds fall back to the generic one. */
+export function errorLabel(kind: string | undefined): string {
+  return t(`scene.error.${kind && ERROR_KINDS.includes(kind) ? kind : 'bad_response'}`);
+}
+
 export function roomName(room: SpotId): string {
   return t(`scene.room.${room}`);
 }
@@ -107,7 +114,7 @@ export function announcement(e: PipelineEvent): string | null {
     case 'room_error':
       return t('scene.announce.error', {
         room: roomName(e.room),
-        reason: t(`scene.error.${e.error.kind}`),
+        reason: errorLabel(e.error.kind),
       });
     case 'needs_answers':
       return t('scene.announce.waiting');

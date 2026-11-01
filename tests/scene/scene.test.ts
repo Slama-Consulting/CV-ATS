@@ -15,6 +15,7 @@ import {
 } from '../../src/scene/rooms';
 import { computeViewBox, FULL_VIEW } from '../../src/scene/camera';
 import { SPOTS } from '../../src/scene/floorplan';
+import { facingFor } from '../../src/scene/secretary';
 import { createScene, mountScene } from '../../src/ui/screens/scene';
 import type { ScoreResult } from '../../src/core/score';
 
@@ -108,12 +109,28 @@ describe('rooms state machine', () => {
     expect(b).not.toBe(a);
   });
 
+  it('announces an unknown error kind with the generic label, never the raw key', () => {
+    setLang('fr');
+    const odd = Object.assign(new AiError('network'), { kind: 'weird' }) as unknown as AiError;
+    const msg = announcement({ type: 'room_error', room: 'ats', error: odd })!;
+    expect(msg).not.toContain('scene.error');
+    expect(msg).toContain('réponse illisible');
+  });
+
   it('announces room changes in the current language', () => {
     setLang('fr');
     expect(announcement(started('recruiter'))).toBe('Recruteur : en cours');
     setLang('en');
     expect(announcement(started('recruiter'))).toBe('Recruiter: in progress');
     expect(announcement(progress('ats', 'x'))).toBeNull();
+  });
+});
+
+describe('secretary facing', () => {
+  it('mirrors when walking left, faces right when walking right, keeps facing on vertical moves', () => {
+    expect(facingFor({ x: 400, y: 224 }, { x: 92, y: 224 })).toBe(' scale(-1 1)');
+    expect(facingFor({ x: 92, y: 224 }, { x: 400, y: 224 })).toBe('');
+    expect(facingFor({ x: 92, y: 290 }, { x: 92, y: 224 })).toBeNull();
   });
 });
 
@@ -268,6 +285,38 @@ describe('scene (DOM)', () => {
     expect(root.childElementCount).toBe(0);
     expect(() => scene.handle(started('ats'))).not.toThrow();
     removeSpy.mockRestore();
+  });
+
+  it('shows only the last 3 lines in the room ticker, without dropping them from state', () => {
+    const { fn } = stubMatchMedia(true);
+    const scene = createScene(root, { matchMedia: fn });
+    scene.handle(started('ats'));
+    for (let i = 0; i < 8; i++) scene.handle(progress('ats', `line ${i}`));
+    const ps = [...root.querySelectorAll('[data-room="ats"] .scene-ticker p')];
+    expect(ps.map((p) => p.textContent)).toEqual(['line 5', 'line 6', 'line 7']);
+    expect(scene.state.rooms.ats.lines).toHaveLength(MAX_LINES);
+    expect(root.textContent).not.toContain('line 1');
+    scene.destroy();
+  });
+
+  it('mounting twice on the same root keeps one scene and leaks no listeners', () => {
+    const first = stubMatchMedia(false);
+    const add = vi.spyOn(window, 'addEventListener');
+    const remove = vi.spyOn(window, 'removeEventListener');
+    const a = createScene(root, { matchMedia: first.fn });
+    a.handle(started('writer'));
+    const second = stubMatchMedia(false);
+    const b = mountScene(root, undefined, { matchMedia: second.fn });
+    expect(root.querySelectorAll('section.scene')).toHaveLength(1);
+    for (const l of first.lists) expect(l.listeners.size).toBe(0);
+    const resizeAdds = add.mock.calls.filter((c) => c[0] === 'resize').length;
+    const resizeRemoves = remove.mock.calls.filter((c) => c[0] === 'resize').length;
+    expect(resizeAdds - resizeRemoves).toBe(1);
+    b.destroy();
+    expect(root.childElementCount).toBe(0);
+    for (const l of second.lists) expect(l.listeners.size).toBe(0);
+    add.mockRestore();
+    remove.mockRestore();
   });
 
   it('mountScene returns the scene and calls onReady with it', () => {
