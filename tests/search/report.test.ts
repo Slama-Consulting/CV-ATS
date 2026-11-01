@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buildReport, REPORT_SECTIONS } from '../../src/search/report';
+import { guardRewrite } from '../../src/ai/rewriter';
 import { tFor } from '../../src/i18n';
 import { AiError } from '../../src/types';
 import type { AiClient, CompleteOpts } from '../../src/ai/client';
@@ -158,5 +159,83 @@ describe('buildReport', () => {
     const err = await buildReport(client, CV, LISTING, RULE, PROFILE, 'fr').catch((e) => e);
     expect(err).toBeInstanceOf(AiError);
     expect(err.kind).toBe('truncated');
+  });
+
+  it('does not let the offer excuse an experience-years claim', async () => {
+    const l = { ...LISTING, description: "Mission Android. 10 ans d'expérience requis. TJM 500, 180 jours." };
+    const { client } = fakeClient([`${ALL}\n\n- 10 ans d'expérience chez Valeo`]);
+    const out = await buildReport(client, CV, l, RULE, PROFILE, 'fr');
+    expect(out).not.toContain('10 ans');
+    expect(out).toContain("[À COMPLÉTER : valeur à confirmer] ans d'expérience chez Valeo");
+  });
+
+  it("redacts the posting's own company claimed as the candidate's employer", async () => {
+    const l = { ...LISTING, description: 'Acme recherche un développeur Android.' };
+    const { client } = fakeClient([`${ALL}\n\n- Référent chez Acme`]);
+    const out = await buildReport(client, CV, l, RULE, PROFILE, 'fr');
+    expect(out).not.toContain('Acme');
+    expect(out).toContain('Référent chez [À COMPLÉTER : valeur à confirmer]');
+  });
+
+  it('keeps the structured rate and the offer numbers', async () => {
+    const l = { ...LISTING, description: 'Mission Android, 180 jours.' };
+    const { client } = fakeClient([`${ALL}\n\n- Tarif 450 à 520 €/j, 180 jours`]);
+    const out = await buildReport(client, CV, l, RULE, PROFILE, 'fr');
+    expect(out).toContain('Tarif 450 à 520 €/j, 180 jours');
+  });
+
+  it('names the report, not the resume, in the invention retry note', async () => {
+    const bad = `${ALL}\n\n- 12 ans chez Google`;
+    for (const lang of ['fr', 'en'] as const) {
+      const { client, complete } = fakeClient([bad, ALL]);
+      await buildReport(client, CV, { ...LISTING, lang }, RULE, PROFILE, lang);
+      const retry = complete.mock.calls[1][0].user as string;
+      expect(retry).toContain(lang === 'fr' ? 'Réécris le rapport' : 'Rewrite the report');
+      expect(retry).not.toContain(lang === 'fr' ? 'Réécris le CV' : 'Rewrite the resume');
+    }
+  });
+
+  it('counts a sub-heading, a duplicate or an out-of-order heading as missing', async () => {
+    const sub = ALL.replace('contenu A', '### B. sous-titre\ncontenu A').replace(/## B\. Titre B\ncontenu B\n\n/, '');
+    const dup = `${ALL}\n\n## A. Encore`;
+    const swapped = ['A', 'C', 'B', 'D', 'E', 'F', 'G'].map((x) => `## ${x}. T\nc`).join('\n\n');
+    for (const bad of [sub, dup, swapped]) {
+      const { client, complete } = fakeClient([bad]);
+      const err = await buildReport(client, CV, LISTING, RULE, PROFILE, 'fr').catch((e) => e);
+      expect(err.kind).toBe('bad_response');
+      expect(complete).toHaveBeenCalledTimes(2);
+    }
+    expect(sub).toContain('### B.');
+  });
+});
+
+describe('guardRewrite subject', () => {
+  const steps = (subject?: 'cv' | 'report') => {
+    const asked: string[] = [];
+    let n = 0;
+    return {
+      asked,
+      g: {
+        ask: async (u: string) => (asked.push(u), n++ === 0 ? 'bad' : 'ok'),
+        base: 'BASE',
+        outLang: 'fr' as const,
+        hasAnswers: false,
+        subject,
+        inventions: (o: string) => (o === 'bad' ? ['x'] : []),
+        redactInventions: (o: string) => o,
+        skills: () => [],
+        redactSkills: (o: string) => o,
+      },
+    };
+  };
+  it('defaults to the CV wording', async () => {
+    const { g, asked } = steps();
+    await guardRewrite(g);
+    expect(asked[1]).toContain('Réécris le CV');
+  });
+  it('uses the report wording', async () => {
+    const { g, asked } = steps('report');
+    await guardRewrite(g);
+    expect(asked[1]).toContain('Réécris le rapport');
   });
 });
