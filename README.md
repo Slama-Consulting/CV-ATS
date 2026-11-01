@@ -75,6 +75,16 @@ The workflow [`.github/workflows/pages.yml`](.github/workflows/pages.yml) is in 
 
 For a user/organisation site or a custom domain, set `BASE_PATH: /` in the workflow.
 
+On Windows, Git Bash rewrites a value such as `/my-repo/` into a Windows path (`C:/Program Files/Git/my-repo/`). Disable that conversion, or use PowerShell:
+
+```bash
+MSYS_NO_PATHCONV=1 BASE_PATH=/my-repo/ npm run build     # Git Bash
+```
+
+```powershell
+$env:BASE_PATH = '/my-repo/'; npm run build              # PowerShell
+```
+
 ### Netlify
 
 Connect the repository (or drag the `dist/` folder into Netlify Drop). Build command `npm run build`, publish directory `dist`. No environment variable is needed; the default `./` base works.
@@ -86,6 +96,8 @@ Connect the repository (or drag the `dist/` folder into Netlify Drop). Build com
 - **A title-only offer gives a rough keyword score.** When only a job title is pasted (no offer text), especially without a key, the keyword part is computed on the few words of the title; it is capped and labelled as degraded, but it remains approximate.
 - **No OCR.** A scanned PDF (an image of text) cannot be read; export a text-based PDF or paste the text.
 - **The invention guard has documented blind spots.** After the rewrite, a local check compares the new CV with the original CV and your answers. It catches: digit-bearing values (numbers, percentages, amounts, dates, years, phone numbers) absent from both; employer names introduced after a cue word ("chez", "@", or a dash after a job title; "pour", "for", "à", "at" after a job title, where a name taken from the offer is tolerated); and skills, tools, certifications or degrees **that the offer asks for** (from the built-in skills lexicon) but that neither the CV nor your answers mention, which become `[À COMPLÉTER : X ?]` / `[TO COMPLETE: X?]`. It does **not** catch: degrees, certifications or skills that the offer does not mention, or that are missing from the lexicon; employers written without a cue word or as acronyms, and multi-word names starting with an article ("La Poste"); numbers that pass by set membership (a changed figure whose new value appears elsewhere in the CV); a percentage that reuses a known number (the "%" is not part of the comparison key). Always re-read the rewritten CV; passages to complete are marked `[À COMPLÉTER]` / `[TO COMPLETE]` and the export asks for confirmation while some remain.
+- **Your answers to the writer's questions count as evidence.** A skill you name in an answer counts as support for the rewrite, unless the clause that names it is negated ("Je n'ai jamais utilisé Kubernetes", "Kubernetes: no", "Non pour Kubernetes, oui Power BI" supports only Power BI). Answer the skills question truthfully: a "yes" lets the rewrite claim the skill.
+- **The guard only knows the built-in skills lexicon.** The after score can still reward a tool or skill that is outside the lexicon and was added by the writer, and the guard can over-redact a legitimate rephrasing of something that is in the CV under another name (for example "Chef de projet" rewritten as "Gestion de projet"). Re-read the result.
 - **Long CVs.** The rewrite budget grows with the CV length (up to 16 000 output tokens); if the reply is still cut off after one larger retry, the writer reports it ("CV too long") instead of returning a truncated CV.
 - **Two-column PDF output is an approximation** of a model's layout.
 - **ATS compatibility cannot be guaranteed.** The ATS checks look for common problems; real ATS products differ.
@@ -96,7 +108,7 @@ Connect the repository (or drag the `dist/` folder into Netlify Drop). Build com
 
 - **CSP.** `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src https://api.anthropic.com; object-src 'none'; base-uri 'none'; form-action 'none'`. No inline or third-party script. `'unsafe-inline'` is for styles only (GSAP and the gauges set inline styles). The pdf.js worker is a same-origin file. In `npm run dev` only, a plugin adds `ws:` to `connect-src` for hot reload; the build ships the strict policy.
 - **No markup from data.** No `innerHTML` (or similar) ever receives data: CV text, offer text and model output are inserted with `createElement` / `textContent` only and can never become markup. The only `innerHTML` uses are in the office scene (`src/scene`), with constant SVG markup written in the source. A test enforces the rule across `src/ui`. The Markdown preview is a small safe renderer, not an HTML parser.
-- **API calls.** Each call has a timeout (90 s, more for long rewrites) and up to two automatic retries on overload, rate limit and connection errors (the SDK's policy); Cancel aborts the calls in flight.
+- **API calls.** Each call has a timeout (90 s, more for long rewrites) and up to two automatic retries on overload, rate limit and connection errors (the SDK's policy); Cancel aborts the calls in flight. In the worst case (slow API, every call timing out and being retried) an analysis can wait several minutes before failing; the Cancel button on the running screen stops it at any time. The model tab (once its request is sent) and the key test button have no Cancel: they end only on success, error or timeout.
 - **Untrusted text is delimited** in prompts and model output is parsed as JSON and shape-checked before use.
 - **Key handling.** The key is never put in a URL, never logged, never sent anywhere except the Anthropic API client. Error messages shown to the user carry the error kind only, not server text.
 - Because the call goes straight from the browser, the key is visible to anyone with access to the browser profile. Use a key with a spending limit and revoke it when done.

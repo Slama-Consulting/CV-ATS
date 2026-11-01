@@ -43,7 +43,7 @@ export const SKILLS: ReadonlyArray<readonly string[]> = [
   ['artificial intelligence', 'intelligence artificielle', 'IA', 'AI'], ['NLP', 'traitement du langage naturel'],
   ['computer vision', 'vision par ordinateur'], ['LLM'], ['MLOps'], ['TensorFlow'], ['PyTorch'],
   ['scikit-learn'], ['pandas'], ['NumPy'], ['Jupyter'], ['statistics', 'statistiques'],
-  ['dashboards', 'tableaux de bord', 'tableau de bord', 'dashboard'], ['Tableau'], ['Power BI'], ['Looker'], ['Qlik'], ['Excel', 'Microsoft Excel'], ['Google Sheets'],
+  ['dashboards', 'tableaux de bord', 'tableau de bord', 'dashboard'], ['Tableau'], ['Power BI', 'PowerBI', 'Power-BI'], ['Looker'], ['Qlik'], ['Excel', 'Microsoft Excel'], ['Google Sheets'],
   ['SAS'], ['SPSS'], ['business intelligence', 'BI'], ['A/B testing'],
   // Design / product
   ['Figma'], ['Sketch'], ['Adobe XD'], ['Photoshop'], ['Illustrator'], ['InDesign'],

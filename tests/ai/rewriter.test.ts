@@ -268,3 +268,28 @@ describe('I-1: long CVs are never silently truncated', () => {
     expect(calls).toHaveLength(2);
   });
 });
+
+describe('C-1: negated answers never authorise a skill', () => {
+  const finCv: ExtractedDoc = { text: 'Camille Martin\nContrôleuse de gestion chez Acme.\nReporting mensuel sous Excel.', pages: 1, hasText: true };
+  const finOffer: Offer = { text: 'Contrôleur de gestion. Vous maîtrisez Kubernetes et Power BI. Reporting mensuel sous Excel.', lang: 'fr' };
+  const strip = (s: string) => s.replace(/\[(?:À COMPLÉTER|TO COMPLETE)[^\]]*\]/g, '');
+
+  for (const answer of ["Je n'ai jamais utilisé Kubernetes", 'I have never used Kubernetes']) {
+    it(`"${answer}": Kubernetes redacted and still in <missing_keywords>`, async () => {
+      const added = '## Compétences\n- Kubernetes\n- Reporting mensuel sous Excel';
+      const { client, calls } = fake([added, added]);
+      const out = await rewriteCv(client, finCv, finOffer, [], { q1: answer }, 'fr');
+      expect(strip(out)).not.toMatch(/kubernetes/i);
+      const block = /<missing_keywords>([\s\S]*?)<\/missing_keywords>/.exec(String(calls[0].user))![1];
+      expect(block).toContain('Kubernetes');
+    });
+  }
+
+  it('the prompts no longer tell the writer to ask, and the restructure rule names no absent block', async () => {
+    const { SKILL_RULE_FR, SKILL_RULE_EN } = await import('../../src/ai/rewriter');
+    expect(SKILL_RULE_FR).not.toMatch(/pose la question/);
+    expect(SKILL_RULE_FR).toMatch(/ne l'ajoute pas/);
+    expect(SKILL_RULE_FR).not.toContain('<missing_keywords>');
+    expect(SKILL_RULE_EN).not.toContain('<missing_keywords>');
+  });
+});

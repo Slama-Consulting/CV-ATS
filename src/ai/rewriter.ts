@@ -2,6 +2,7 @@ import type { AiClient } from './client';
 import { stripFences, parseJsonObject } from './json';
 import { MAX_CV_CHARS, MAX_OFFER_CHARS, capAtLine, fenceUntrusted } from './untrusted';
 import { findInventions, redactInventions } from '../core/invention';
+import { answerSupportText } from '../core/answerSupport';
 import { compareKeywords } from '../core/keywords';
 import { findUnsupportedSkills, redactUnsupportedSkills } from '../core/skillGuard';
 import { tFor } from '../i18n';
@@ -59,7 +60,8 @@ function findingsText(findings: Finding[]): string {
 
 /** Offer keywords that neither the CV nor the answers contain (display labels). */
 export function missingKeywordLabels(offer: Offer, cvText: string, answers: Record<string, string> = {}): string[] {
-  const support = [cvText, ...Object.values(answers)].join('\n');
+  // Only the positive clauses of the answers: a denied skill stays missing.
+  const support = `${cvText}\n${answerSupportText(answers)}`;
   return compareKeywords(offer, support).missingLabels.slice(0, MAX_MISSING_KEYWORDS);
 }
 
@@ -156,9 +158,9 @@ export async function askWriterQuestions(
 
 /** Hard rule shared by the rewrite and the restructure prompts (final review C-1). */
 export const SKILL_RULE_FR =
-  "Règle absolue : n'ajoute jamais une compétence, outil, technologie, méthode, certification, qualification ou diplôme absent du CV et des réponses du candidat, même si l'offre le demande. Un mot-clé de l'offre absent du CV (bloc <missing_keywords>) n'est jamais une affirmation : pose la question, ou écris à sa place exactement [À COMPLÉTER : <terme> ?], ou laisse-le de côté.";
+  "Règle absolue : n'ajoute jamais une compétence, outil, technologie, méthode, certification, qualification ou diplôme absent du CV et des réponses du candidat, même si l'offre le demande. Un mot-clé de l'offre absent du CV n'est jamais une affirmation : ne l'ajoute pas ; écris à sa place exactement [À COMPLÉTER : <terme> ?], ou laisse-le de côté.";
 export const SKILL_RULE_EN =
-  "Absolute rule: never add a skill, tool, technology, method, certification, qualification or degree that is absent from the resume and from the candidate's answers, even if the posting asks for it. A posting keyword missing from the resume (<missing_keywords> block) is never a claim: write exactly [TO COMPLETE: <term>?] in its place, or leave it out.";
+  "Absolute rule: never add a skill, tool, technology, method, certification, qualification or degree that is absent from the resume and from the candidate's answers, even if the posting asks for it. A posting keyword missing from the resume is never a claim: write exactly [TO COMPLETE: <term>?] in its place, or leave it out.";
 
 function rewriteSystem(outLang: Lang): string {
   if (outLang === 'fr') {

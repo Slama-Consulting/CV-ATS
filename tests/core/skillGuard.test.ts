@@ -62,3 +62,15 @@ describe('redactUnsupportedSkills', () => {
     expect(compareKeywords(offer, invented).matched.length).toBeGreaterThan(honest.matched.length);
   });
 });
+
+describe('PowerBI spelling variants', () => {
+  it('a rewrite writing "PowerBI" is caught', () => {
+    expect(findUnsupportedSkills(offer, cv, {}, 'Outils : PowerBI.')).toEqual(['Power BI']);
+    expect(findUnsupportedSkills(offer, cv, {}, 'Outils : Power-BI.')).toEqual(['Power BI']);
+  });
+
+  it('an offer asking "PowerBI" matches a CV with "Power BI"', () => {
+    const o: Offer = { text: 'Outils : PowerBI, Excel. Reporting mensuel pour la direction financière du groupe.', lang: 'fr' };
+    expect(compareKeywords(o, 'Tableaux de bord sous Power BI.').matchedLabels).toContain('PowerBI');
+  });
+});

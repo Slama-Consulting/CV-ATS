@@ -3,12 +3,10 @@
 // the CV nor the candidate's answers mention it. Precision first: only concepts of
 // the curated skills lexicon count (generic posting words are never redacted), with
 // the lexicon's own case/context rules ("Excel", "IA", "SAS"...).
+import { answerSupportText } from './answerSupport';
 import { lexiconOccurrences } from './keywords';
 import { tFor } from '../i18n';
 import type { Lang, Offer } from '../types';
-
-// "Non, jamais utilisé Kubernetes" names the skill but does not support it.
-const NEGATIVE_ANSWER = /^\s*(?:non|no|nope|jamais|never|aucune?|none|pas)\b/i;
 
 function offerText(offer: Offer): string {
   return `${offer.title ?? ''}\n${offer.text}`;
@@ -16,7 +14,8 @@ function offerText(offer: Offer): string {
 
 /** Offer skills (key → offer label) that neither the CV nor the answers support. */
 function unsupportedTargets(offer: Offer, originalCv: string, answers: Record<string, string>): Map<string, string> {
-  const support = [originalCv, ...Object.values(answers).filter((a) => !NEGATIVE_ANSWER.test(a))].join('\n');
+  // "Je n'ai jamais utilisé Kubernetes" names the skill but does not support it.
+  const support = `${originalCv}\n${answerSupportText(answers)}`;
   const have = new Set(
     lexiconOccurrences(support)
       .filter((o) => !o.wrongCase)
