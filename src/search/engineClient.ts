@@ -1,4 +1,5 @@
 import type { EngineEvent, SearchRequest } from './protocol';
+import type { Listing } from './types';
 
 /**
  * Client of the local search engine (engine/), which serves this very site on
@@ -118,30 +119,46 @@ function optionalStrings(o: Record<string, unknown>, keys: string[]): boolean {
   return keys.every((k) => o[k] === undefined || typeof o[k] === 'string');
 }
 
-/** Shape check against the EngineEvent union. The engine already sanitises; this is the second wall. */
-function isEngineEvent(v: unknown): v is EngineEvent {
-  if (!isRecord(v)) return false;
+const CONTRACTS: ReadonlySet<unknown> = new Set(['freelance', 'cdi', 'cdd', 'other', 'unknown']);
+const REMOTES: ReadonlySet<unknown> = new Set(['full', 'partial', 'none', 'unknown']);
+
+/**
+ * Shape check against the EngineEvent union, returning the event (undefined when invalid). The engine
+ * already sanitises; this is the second wall. A listing with an out-of-range enum is not lost: contract
+ * and remote fall back to 'unknown', lang to 'fr'.
+ */
+function parseEngineEvent(v: unknown): EngineEvent | undefined {
+  if (!isRecord(v)) return undefined;
   switch (v.type) {
     case 'source_started':
-      return typeof v.sourceId === 'string';
+      return typeof v.sourceId === 'string' ? (v as EngineEvent) : undefined;
     case 'source_done':
-      return typeof v.sourceId === 'string' && typeof v.count === 'number' && Number.isFinite(v.count);
+      return typeof v.sourceId === 'string' && typeof v.count === 'number' && Number.isFinite(v.count) ? (v as EngineEvent) : undefined;
     case 'source_error':
-      return typeof v.sourceId === 'string' && REASONS.has(v.reason);
+      return typeof v.sourceId === 'string' && REASONS.has(v.reason) ? (v as EngineEvent) : undefined;
     case 'listing': {
       const l = v.listing;
-      return (
-        isRecord(l) &&
-        typeof l.id === 'string' &&
-        typeof l.title === 'string' &&
-        typeof l.sourceId === 'string' &&
-        optionalStrings(l, ['company', 'via', 'url', 'location', 'postedAt', 'description', 'contract', 'remote', 'lang'])
-      );
+      if (
+        !isRecord(l) ||
+        typeof l.id !== 'string' ||
+        typeof l.title !== 'string' ||
+        typeof l.sourceId !== 'string' ||
+        !optionalStrings(l, ['company', 'via', 'url', 'location', 'postedAt', 'description'])
+      ) {
+        return undefined;
+      }
+      const listing = {
+        ...l,
+        contract: CONTRACTS.has(l.contract) ? l.contract : 'unknown',
+        remote: REMOTES.has(l.remote) ? l.remote : 'unknown',
+        lang: l.lang === 'fr' || l.lang === 'en' ? l.lang : 'fr',
+      };
+      return { type: 'listing', listing: listing as unknown as Listing };
     }
     case 'done':
-      return true;
+      return { type: 'done' };
     default:
-      return false;
+      return undefined;
   }
 }
 
@@ -150,36 +167,41 @@ function isEngineEvent(v: unknown): v is EngineEvent {
 /**
  * Runs a search on the engine and calls `onEvent` for each valid event, in order.
  *
- * - Aborting `signal` ends the call by RESOLVING (never rejecting), cancels the stream and
- *   stops all further `onEvent` calls. Closing the fetch is what makes the engine stop.
- * - The stream ending without a `done` event also resolves, and no event is invented: the
- *   caller decides what an incomplete run means.
- * - Rejects with an `EngineClientError` (see kinds) on a missing token, a failed request,
- *   a non-200 status (code only, never the body) or a broken stream.
+ * Resolves with how the run ended:
+ * - 'done'    a `done` event was delivered (the engine finished the search);
+ * - 'aborted' `signal` was aborted (never a rejection): the stream is cancelled and no further
+ *             `onEvent` call is made. Closing the fetch is what makes the engine stop;
+ * - 'ended'   the stream closed without a `done` event (engine died, connection cut). No event
+ *             is invented: the caller decides what an incomplete run means.
+ * Rejects with an `EngineClientError` (see kinds) on a missing token, a failed request, a
+ * non-200 status (code only, never the body) or a broken stream. If `onEvent` throws, that
+ * exception propagates unchanged and the stream is cancelled (the engine stops searching).
  */
+export type RunOutcome = 'done' | 'aborted' | 'ended';
+
 export async function runEngineSearch(
   req: SearchRequest,
   onEvent: (e: EngineEvent) => void,
   signal: AbortSignal,
   fetchFn: typeof fetch = globalThis.fetch.bind(globalThis),
   doc?: Document,
-): Promise<void> {
+): Promise<RunOutcome> {
   const token = readToken(doc);
   if (token === undefined) throw new EngineClientError('engine_token_missing');
-  if (signal.aborted) return;
+  if (signal.aborted) return 'aborted';
 
   let res: Response;
   try {
     res = await fetchFn('/search', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Engine-Token': token },
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', 'X-Engine-Token': token },
       body: JSON.stringify(req),
       cache: 'no-store',
       credentials: 'omit',
       signal,
     });
   } catch (e) {
-    if (isAbort(e, signal)) return;
+    if (isAbort(e, signal)) return 'aborted';
     throw new EngineClientError('engine_unreachable');
   }
 
@@ -195,21 +217,39 @@ export async function runEngineSearch(
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder('utf-8'); // streaming: a character split between chunks decodes correctly
-  let pending = '';
+  /**
+   * The unterminated tail, kept as pieces: text that holds no line end is only pushed here, never
+   * concatenated or rescanned, so a huge line arriving in small chunks costs linear time.
+   */
+  let tail: string[] = [];
+  let tailChars = 0;
+  let tailHoldsCr = false; // the tail ends with a CR whose LF may still come
   let dataLines: string[] = [];
+  let dataChars = 0;
   let stopped = false;
+  let sawDone = false;
+  let consumerFailure: { error: unknown } | undefined;
 
   const dispatch = (): void => {
     if (dataLines.length === 0) return;
     const payload = dataLines.join('\n');
     dataLines = [];
+    dataChars = 0;
     let parsed: unknown;
     try {
       parsed = JSON.parse(payload);
     } catch {
       return; // not JSON: ignored, the stream goes on
     }
-    if (isEngineEvent(parsed) && !signal.aborted) onEvent(parsed);
+    const event = parseEngineEvent(parsed);
+    if (!event || signal.aborted) return;
+    if (event.type === 'done') sawDone = true;
+    try {
+      onEvent(event);
+    } catch (error) {
+      consumerFailure = { error };
+      throw error;
+    }
   };
 
   const handleLine = (line: string): void => {
@@ -220,17 +260,23 @@ export async function runEngineSearch(
     if (field !== 'data') return; // event:, id:, retry: carry nothing for us
     let value = colon === -1 ? '' : line.slice(colon + 1);
     if (value.startsWith(' ')) value = value.slice(1);
+    dataChars += value.length + 1;
+    if (dataChars > MAX_PENDING_CHARS) throw new EngineClientError('engine_stream');
     dataLines.push(value);
   };
 
   /** Consumes complete lines (LF, CRLF or CR). A trailing CR waits: its LF may come next. */
-  const drain = (final: boolean): void => {
+  const drain = (pending: string, final: boolean): void => {
     let start = 0;
+    let heldCr = -1;
     for (let i = 0; i < pending.length; i++) {
       const c = pending.charCodeAt(i);
       if (c !== 10 && c !== 13) continue;
       if (c === 13) {
-        if (i === pending.length - 1 && !final) break;
+        if (i === pending.length - 1 && !final) {
+          heldCr = i;
+          break;
+        }
         const end = i;
         if (pending.charCodeAt(i + 1) === 10) i++;
         handleLine(pending.slice(start, end));
@@ -240,12 +286,32 @@ export async function runEngineSearch(
       start = i + 1;
       if (signal.aborted) break;
     }
-    pending = pending.slice(start);
+    const rest = start > 0 ? pending.slice(start) : pending;
     if (final) {
-      if (pending !== '') handleLine(pending);
-      pending = '';
+      if (rest !== '') handleLine(rest);
       dispatch(); // a last event without its blank line
+      return;
     }
+    tail = rest === '' ? [] : [rest];
+    tailChars = rest.length;
+    tailHoldsCr = heldCr >= 0;
+  };
+
+  /** Adds decoded text. Only text with a line end (or following a held CR) is joined and scanned. */
+  const feed = (text: string, final: boolean): void => {
+    if (!final && !tailHoldsCr && !/[\r\n]/.test(text)) {
+      if (text !== '') {
+        tail.push(text);
+        tailChars += text.length;
+      }
+    } else {
+      const joined = tail.join('') + text;
+      tail = [];
+      tailChars = 0;
+      tailHoldsCr = false;
+      drain(joined, final);
+    }
+    if (tailChars > MAX_PENDING_CHARS) throw new EngineClientError('engine_stream');
   };
 
   const onAbort = (): void => {
@@ -254,28 +320,28 @@ export async function runEngineSearch(
   };
   signal.addEventListener('abort', onAbort, { once: true });
 
+  let clean = false;
   try {
     for (;;) {
-      if (signal.aborted) return;
+      if (signal.aborted) return 'aborted';
       const { done, value } = await reader.read();
-      if (signal.aborted) return;
+      if (signal.aborted) return 'aborted';
       if (done) break;
-      pending += decoder.decode(value, { stream: true });
-      drain(false);
-      if (pending.length > MAX_PENDING_CHARS) {
-        void reader.cancel().catch(() => {});
-        throw new EngineClientError('engine_stream');
-      }
+      feed(decoder.decode(value, { stream: true }), false);
     }
-    pending += decoder.decode();
-    drain(true);
+    feed(decoder.decode(), true);
+    if (signal.aborted) return 'aborted';
+    clean = true;
+    return sawDone ? 'done' : 'ended';
   } catch (e) {
+    if (consumerFailure) throw consumerFailure.error; // the caller's own exception, unchanged
     if (e instanceof EngineClientError) throw e;
-    if (stopped || isAbort(e, signal)) return;
+    if (stopped || isAbort(e, signal)) return 'aborted';
     throw new EngineClientError('engine_stream');
   } finally {
     signal.removeEventListener('abort', onAbort);
-    if (signal.aborted) void reader.cancel().catch(() => {});
+    // Any exit other than a clean end of stream closes the connection, so the engine stops searching.
+    if (!clean || signal.aborted) void reader.cancel().catch(() => {});
     try {
       reader.releaseLock();
     } catch {

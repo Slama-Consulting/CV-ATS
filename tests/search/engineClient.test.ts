@@ -191,7 +191,7 @@ describe('runEngineSearch: request', () => {
     expect(url).toBe('/search');
     expect(String(url)).not.toContain(TOKEN);
     expect(init!.method).toBe('POST');
-    expect(init!.headers).toEqual({ 'Content-Type': 'application/json', 'X-Engine-Token': TOKEN });
+    expect(init!.headers).toEqual({ 'Content-Type': 'application/json', Accept: 'text/event-stream', 'X-Engine-Token': TOKEN });
     expect(JSON.parse(init!.body as string)).toEqual(REQ);
     expect(JSON.stringify(init!.body)).not.toContain(TOKEN);
   });
@@ -388,7 +388,7 @@ describe('runEngineSearch: abort', () => {
       },
     });
     const f = fetchReturning(() => sseResponse(body));
-    await runEngineSearch(
+    const outcome = await runEngineSearch(
       REQ,
       (e) => {
         seen.push(e);
@@ -398,6 +398,7 @@ describe('runEngineSearch: abort', () => {
       f,
       pageWith(TOKEN),
     );
+    expect(outcome).toBe('aborted');
     expect(seen).toHaveLength(3);
     expect(cancelled).toBe(true);
     const after = n;
@@ -418,7 +419,7 @@ describe('runEngineSearch: abort', () => {
         /* a misbehaving source: keeps enqueuing */
       },
     });
-    await runEngineSearch(REQ, (e) => (seen.push(e), ctl.abort()), ctl.signal, fetchReturning(() => sseResponse(body)), pageWith(TOKEN));
+    expect(await runEngineSearch(REQ, (e) => (seen.push(e), ctl.abort()), ctl.signal, fetchReturning(() => sseResponse(body)), pageWith(TOKEN))).toBe('aborted');
     expect(seen).toEqual([{ type: 'source_started', sourceId: 'a' }]);
     expect(pulls).toBeLessThanOrEqual(2);
   });
@@ -427,7 +428,7 @@ describe('runEngineSearch: abort', () => {
     const ctl = new AbortController();
     ctl.abort();
     const f = fetchReturning(() => sseResponse(streamOf([])));
-    await runEngineSearch(REQ, () => {}, ctl.signal, f, pageWith(TOKEN));
+    expect(await runEngineSearch(REQ, () => {}, ctl.signal, f, pageWith(TOKEN))).toBe('aborted');
     expect(f).not.toHaveBeenCalled();
   });
 
@@ -441,7 +442,7 @@ describe('runEngineSearch: abort', () => {
     ) as unknown as typeof fetch;
     const p = runEngineSearch(REQ, () => {}, ctl.signal, f, pageWith(TOKEN));
     ctl.abort();
-    await expect(p).resolves.toBeUndefined();
+    await expect(p).resolves.toBe('aborted');
   });
 
   it('resolves when the stream errors with an AbortError after the abort, and never calls onEvent afterwards', async () => {
@@ -460,7 +461,7 @@ describe('runEngineSearch: abort', () => {
     await new Promise((r) => setTimeout(r, 5));
     ctl.abort();
     release();
-    await expect(p).resolves.toBeUndefined();
+    await expect(p).resolves.toBe('aborted');
     expect(seen).toEqual([]);
   });
 
@@ -481,6 +482,140 @@ describe('runEngineSearch: abort', () => {
       process.off('unhandledRejection', h);
     }
     expect(unhandled).toEqual([]);
+  });
+});
+
+describe('runEngineSearch: outcome', () => {
+  const run = (chunks: string[]) =>
+    runEngineSearch(REQ, () => {}, new AbortController().signal, fetchReturning(sseResponse(streamOf(chunks))), pageWith(TOKEN));
+
+  it("is 'done' when a done event was delivered", async () => {
+    expect(await run([ev({ type: 'source_started', sourceId: 'a' }), ev({ type: 'done' })])).toBe('done');
+    expect(await run([`data: ${JSON.stringify({ type: 'done' })}`])).toBe('done'); // final event, no blank line
+  });
+
+  it("is 'ended' when the stream closes without done (nothing invented)", async () => {
+    const seen: EngineEvent[] = [];
+    const out = await runEngineSearch(
+      REQ,
+      (e) => seen.push(e),
+      new AbortController().signal,
+      fetchReturning(sseResponse(streamOf([ev({ type: 'source_started', sourceId: 'a' })]))),
+      pageWith(TOKEN),
+    );
+    expect(out).toBe('ended');
+    expect(seen).toEqual([{ type: 'source_started', sourceId: 'a' }]);
+    expect(await run([])).toBe('ended');
+    expect(await run([ev({ type: 'source_done', sourceId: 'a', count: 0 })])).toBe('ended');
+  });
+
+  it("an invalid 'done'-like event does not count as done", async () => {
+    expect(await run([ev({ type: 'done_' }), 'data: {"type":"done"\n\n'])).toBe('ended');
+  });
+
+  it("is 'aborted' before streaming and while streaming", async () => {
+    const pre = new AbortController();
+    pre.abort();
+    expect(await runEngineSearch(REQ, () => {}, pre.signal, fetchReturning(sseResponse(streamOf([]))), pageWith(TOKEN))).toBe('aborted');
+
+    const ctl = new AbortController();
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        c.enqueue(enc.encode(ev({ type: 'source_started', sourceId: 'x' })));
+      },
+    });
+    expect(await runEngineSearch(REQ, () => ctl.abort(), ctl.signal, fetchReturning(sseResponse(body)), pageWith(TOKEN))).toBe('aborted');
+  });
+});
+
+describe('runEngineSearch: listing enums', () => {
+  it("normalises unknown contract/remote to 'unknown' and lang to 'fr' without losing the listing", async () => {
+    const out = await collect([
+      ev({ type: 'listing', listing: listing({ contract: 'weird', remote: 5, lang: 'de' }) }),
+      ev({ type: 'listing', listing: listing({ id: 'l2', contract: undefined, remote: undefined, lang: undefined }) }),
+      ev({ type: 'listing', listing: listing({ id: 'l3', contract: 'cdd', remote: 'partial', lang: 'en' }) }),
+    ]);
+    const pick = (e: EngineEvent) => {
+      const l = (e as { listing: { id: string; contract: string; remote: string; lang: string } }).listing;
+      return [l.id, l.contract, l.remote, l.lang];
+    };
+    expect(out.map(pick)).toEqual([
+      ['l1', 'unknown', 'unknown', 'fr'],
+      ['l2', 'unknown', 'unknown', 'fr'],
+      ['l3', 'cdd', 'partial', 'en'],
+    ]);
+  });
+});
+
+describe('runEngineSearch: cost and limits', () => {
+  it('reads a 2 MB data line sent in 16 KB chunks quickly', async () => {
+    const line = enc.encode(`data: ${'y'.repeat(2_000_000)}\n\n`);
+    const chunks: Uint8Array[] = [];
+    for (let i = 0; i < line.length; i += 16 * 1024) chunks.push(line.slice(i, i + 16 * 1024));
+    const t = performance.now();
+    const out = await collect([...chunks, ev({ type: 'done' })]);
+    expect(out).toEqual([{ type: 'done' }]);
+    expect(performance.now() - t).toBeLessThan(1000);
+  });
+
+  it('stays linear on a 7 MB line sent in 1 KB chunks (a rescan per chunk would take many seconds)', async () => {
+    const line = enc.encode(`data: ${'y'.repeat(7_000_000)}\n\n`);
+    const chunks: Uint8Array[] = [];
+    for (let i = 0; i < line.length; i += 1024) chunks.push(line.slice(i, i + 1024));
+    const t = performance.now();
+    const out = await collect([...chunks, ev({ type: 'done' })]);
+    expect(out).toEqual([{ type: 'done' }]);
+    expect(performance.now() - t).toBeLessThan(3000);
+  });
+
+  it('keeps a CR held at a chunk end working with the scan offset', async () => {
+    const a = JSON.stringify({ type: 'source_started', sourceId: 'a' });
+    expect(await collect([`data: ${a}\r`, '\n\r', '\ndata: {"type":"done"}\r', '\r'])).toEqual([{ type: 'source_started', sourceId: 'a' }, { type: 'done' }]);
+  });
+
+  it('rejects with engine_stream when the data lines of one event add up past the cap, and cancels', async () => {
+    let cancelled = false;
+    let n = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        if (n++ < 200) c.enqueue(enc.encode(`data: ${'z'.repeat(100_000)}\n`)); // never a blank line
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    await expect(runEngineSearch(REQ, () => {}, new AbortController().signal, fetchReturning(sseResponse(body)), pageWith(TOKEN))).rejects.toMatchObject({
+      kind: 'engine_stream',
+    });
+    expect(cancelled).toBe(true);
+    expect(n).toBeLessThan(150);
+  });
+});
+
+describe('runEngineSearch: consumer errors', () => {
+  it('rethrows the exception of onEvent unchanged and cancels the stream', async () => {
+    const boom = new Error('consumer bug');
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        c.enqueue(enc.encode(ev({ type: 'source_started', sourceId: 'a' })));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const err = await runEngineSearch(
+      REQ,
+      () => {
+        throw boom;
+      },
+      new AbortController().signal,
+      fetchReturning(sseResponse(body)),
+      pageWith(TOKEN),
+    ).catch((e: unknown) => e);
+    expect(err).toBe(boom);
+    expect(err).not.toBeInstanceOf(EngineClientError);
+    expect(cancelled).toBe(true);
   });
 });
 
