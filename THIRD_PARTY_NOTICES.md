@@ -46,6 +46,54 @@ Licenses are those declared in each package's `package.json` (installed versions
 
 Development-only tools (vite, vitest, typescript, jsdom, docx, pdf-lib) are not shipped in `dist/`.
 
+### Transitive dependencies
+
+The built bundle in `dist/` also contains code from the dependencies of the packages above, for
+example mammoth → `jszip` (dual-licensed **MIT or GPL-3.0-or-later**; the owner can rely on the
+MIT option), `pako` (MIT and Zlib), `underscore`, `xmlbuilder`, `lop`, `@xmldom/xmldom`. (`bluebird` is
+not in the installed tree of mammoth 1.13.0.)
+
+Full list of the installed transitive production dependencies, generated from `package-lock.json`
+(production entries only) with the `license` field read from each installed `package.json`.
+Not every one ends up in `dist/`: the optional `@napi-rs/canvas` packages are a Node-only
+canvas for pdf.js, and `argparse` / `sprintf-js` serve mammoth's command-line tool; they are
+listed for completeness. Platform-specific optional packages that are not installed are omitted.
+
+| Package | Version | License (declared) |
+| --- | --- | --- |
+| `@babel/runtime` | 7.29.10 | MIT |
+| `@napi-rs/canvas` | 1.1.0 | MIT (optional) |
+| `@napi-rs/canvas-win32-x64-msvc` | 1.1.0 | MIT (optional) |
+| `@opentelemetry/api` | 1.10.0 | Apache-2.0 |
+| `@stablelib/base64` | 1.0.1 | MIT |
+| `@xmldom/xmldom` | 0.8.15 | MIT |
+| `argparse` | 1.0.10 | MIT |
+| `base64-js` | 1.5.1 | MIT |
+| `core-util-is` | 1.0.3 | MIT |
+| `dingbat-to-unicode` | 1.0.2 | BSD-2-Clause |
+| `duck` | 0.1.12 | BSD |
+| `fast-sha256` | 1.3.0 | Unlicense |
+| `immediate` | 3.0.6 | MIT |
+| `inherits` | 2.0.4 | ISC |
+| `isarray` | 1.0.0 | MIT |
+| `json-schema-to-ts` | 3.1.1 | MIT |
+| `jszip` | 3.10.2 | (MIT OR GPL-3.0-or-later) |
+| `lie` | 3.3.0 | MIT |
+| `lop` | 0.4.2 | BSD-2-Clause |
+| `option` | 0.2.4 | BSD-2-Clause |
+| `pako` | 1.0.11 | (MIT AND Zlib) |
+| `process-nextick-args` | 2.0.1 | MIT |
+| `readable-stream` | 2.3.8 | MIT |
+| `safe-buffer` | 5.1.2 | MIT |
+| `setimmediate` | 1.0.5 | MIT |
+| `sprintf-js` | 1.0.3 | BSD-3-Clause |
+| `standardwebhooks` | 1.1.1 | MIT |
+| `string_decoder` | 1.1.1 | MIT |
+| `ts-algebra` | 2.0.0 | MIT |
+| `underscore` | 1.13.8 | MIT |
+| `util-deprecate` | 1.0.2 | MIT |
+| `xmlbuilder` | 10.1.1 | MIT |
+
 ### gsap (GreenSock standard "no charge" license)
 
 The installed package does not contain a LICENSE file. Its `package.json` declares

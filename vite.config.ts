@@ -15,9 +15,22 @@ function devCspForHmr(): Plugin {
   };
 }
 
-// Relative asset URLs work on any static host and under any sub-path. A GitHub Pages
-// project site can pin an absolute path instead: BASE_PATH=/repo-name/ npm run build.
-const base = process.env.BASE_PATH?.trim() || './';
+/**
+ * Relative asset URLs ('./', the default) work on any static host and under any
+ * sub-path. A GitHub Pages project site can pin an absolute path instead:
+ * BASE_PATH=/repo-name/ npm run build. Any value is normalised to a leading and a
+ * trailing slash ('repo', '/repo', 'repo/' -> '/repo/'); a full URL only gets the
+ * trailing slash; './' (or an empty value) stays relative.
+ */
+export function normalizeBase(raw: string | undefined): string {
+  const v = (raw ?? '').trim();
+  if (v === '' || v === '.' || v === './') return './';
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) return v.endsWith('/') ? v : `${v}/`;
+  const inner = v.replace(/^\/+|\/+$/g, '');
+  return inner ? `/${inner}/` : '/';
+}
+
+const base = normalizeBase(process.env.BASE_PATH);
 
 export default defineConfig({
   base,
