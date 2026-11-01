@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import {
   extractKeywords,
   compareKeywords,
@@ -86,7 +88,8 @@ describe('compareKeywords', () => {
     const cv = 'Software developer. React, Docker. Project management. Team player.';
     const r = compareKeywords(o, cv);
     expect(r.matched).toEqual(
-      expect.arrayContaining(['react', 'docker', 'developer', 'project management', 'team']),
+      // was 'team': équipe/team alone is boilerplate now; "esprit d'équipe" / "team player" count as teamwork
+      expect.arrayContaining(['react', 'docker', 'developer', 'project management', 'teamwork']),
     );
     expect(r.coverage).toBeGreaterThan(0);
   });
@@ -167,3 +170,97 @@ describe('stop words and stemming', () => {
   });
 });
 
+
+describe('keyword quality on realistic postings', () => {
+  const read = (f: string) =>
+    readFileSync(fileURLToPath(new URL(`../fixtures/offers/${f}`, import.meta.url)), 'utf8');
+  const n = (s: string) =>
+    s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const FORBIDDEN = [
+    'recherchons', 'rejoindre', 'charge', 'travaillerez', 'poste', 'mission', 'missions',
+    'candidat', 'candidats', 'candidature', 'join', 'looking', 'role', 'candidate', 'apply',
+  ];
+  const top15 = (text: string, lang: 'fr' | 'en') =>
+    compareKeywords(offer(text, lang), '').missingLabels.slice(0, 15).map(n);
+
+  it('FR posting: top 15 holds the skills and none of the boilerplate/verbs', () => {
+    const top = top15(read('fr-dev-fullstack.txt'), 'fr');
+    for (const skill of ['react', 'typescript', 'docker', 'ci/cd', 'gestion de projet', 'scrum', 'anglais courant', 'node.js']) {
+      expect(top).toContain(skill);
+    }
+    for (const bad of FORBIDDEN) expect(top).not.toContain(bad);
+  });
+
+  it('EN posting: top 15 holds the skills and none of the boilerplate/verbs', () => {
+    const top = top15(read('en-data-engineer.txt'), 'en');
+    for (const skill of ['python', 'sql', 'apache spark', 'kafka', 'airflow', 'aws', 'terraform', 'docker']) {
+      expect(top).toContain(skill);
+    }
+    for (const bad of FORBIDDEN) expect(top).not.toContain(bad);
+  });
+
+  it('no forbidden word anywhere in the 30 extracted keys', () => {
+    const keys = [
+      ...extractKeywords(read('fr-dev-fullstack.txt'), 'fr'),
+      ...extractKeywords(read('en-data-engineer.txt'), 'en'),
+    ];
+    for (const bad of FORBIDDEN) expect(keys).not.toContain(bad);
+  });
+
+  it('a lexicon term wins over a more frequent boilerplate word', () => {
+    const k = extractKeywords('poste poste poste candidat candidat Kubernetes', 'fr');
+    expect(k[0]).toBe('kubernetes');
+    expect(k).not.toContain('poste');
+  });
+
+  it('a lexicon term outranks a more frequent ordinary word', () => {
+    const k = extractKeywords('bureau bureau Terraform', 'fr');
+    expect(k[0]).toBe('terraform');
+  });
+
+  it('verb inflections rank below nouns of equal frequency', () => {
+    const fr = extractKeywords('travaillerons proposez cartographie', 'fr');
+    expect(fr[0]).toBe(extractKeywords('cartographie', 'fr')[0]);
+    const en = extractKeywords('optimizing deployed warehouse', 'en');
+    expect(en[0]).toBe('warehouse');
+  });
+
+  it('team/équipe only counts as the teamwork soft skill', () => {
+    expect(extractKeywords('équipe équipe équipe python', 'fr')).toEqual(['python']);
+    expect(extractKeywords("travail d'équipe", 'fr')).toEqual(extractKeywords('teamwork', 'en'));
+  });
+
+  it('keeps punctuation in display forms of lexicon tools', () => {
+    const r = compareKeywords(offer(`Stack : Node.js, CI/CD et C++. ${longPad}`, 'fr'), '');
+    expect(r.missingLabels).toEqual(expect.arrayContaining(['Node.js', 'CI/CD', 'C++']));
+    const r2 = compareKeywords(offer(`Profil : diplôme d'ingénieur, travail d’équipe. ${longPad}`, 'fr'), '');
+    expect(r2.missingLabels).toEqual(expect.arrayContaining(["diplôme d'ingénieur", 'travail d’équipe']));
+  });
+
+  it('coverage is 1 on a CV holding every lexicon skill of the posting', () => {
+    const text =
+      'Nous recherchons un candidat pour rejoindre notre équipe : React, TypeScript, Docker, Kubernetes, ' +
+      'gestion de projet, Scrum, anglais courant. Le poste est à pourvoir, la mission est passionnante. ' +
+      'Vous travaillerez en charge du produit avec une entreprise qui recrute. ' +
+      Array.from({ length: 20 }, () => 'candidature poste').join(' ');
+    const r = compareKeywords(
+      offer(text, 'fr'),
+      'React TypeScript Docker Kubernetes, gestion de projet, Scrum, anglais courant, produit',
+    );
+    expect(r.missing).toEqual([]);
+    expect(r.coverage).toBe(1);
+  });
+
+  it('degraded title-only posting stays capped at 15 with lexicon terms', () => {
+    const r = compareKeywords(offer('', 'fr', 'Développeur React TypeScript'), 'React TypeScript développeur');
+    expect(r.degraded).toBe(true);
+    expect(r.coverage).toBe(1);
+    expect(r.scoreOutOf30).toBe(15);
+  });
+
+  it('is deterministic', () => {
+    const t = read('fr-dev-fullstack.txt');
+    expect(extractKeywords(t, 'fr')).toEqual(extractKeywords(t, 'fr'));
+    expect(extractKeywords(t, 'fr').length).toBeLessThanOrEqual(30);
+  });
+});

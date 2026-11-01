@@ -1,0 +1,32 @@
+Senior Data Engineer (Remote, EU)
+
+About us
+We are a fast-growing fintech company and we are looking for a Senior Data Engineer to join our data platform team. In this role you will be responsible for building reliable pipelines. Join us and help shape the role as the team grows. We are looking for someone who loves clean data.
+
+What you will do
+- Design and build batch and streaming pipelines with Python, Apache Spark and Kafka
+- Model data in Snowflake and write complex SQL
+- Orchestrate workflows with Airflow and transform data with dbt
+- Deploy infrastructure on AWS with Terraform and Docker
+- Set up CI/CD pipelines and monitoring for data jobs
+- Work with analysts on dashboards in Tableau and Power BI
+- Mentor junior engineers and take part in Agile ceremonies
+
+What we are looking for
+- Bachelor's degree in Computer Science or a related field
+- 5+ years of experience in data engineering
+- Strong Python and SQL skills
+- Hands-on experience with Spark, Kafka and Airflow
+- Experience with AWS, Terraform and Docker
+- Knowledge of data modeling and data warehousing
+- Excellent communication and problem solving skills
+- Fluent English; Spanish is a plus
+
+The role
+This role is fully remote within the EU. The position reports to the Head of Data. The ideal candidate is a self-starter looking to join a mission-driven team.
+
+Benefits
+Competitive salary, equity, health insurance, learning budget and flexible hours.
+
+How to apply
+Candidates should apply with a resume. We review every candidate and every application. If this opportunity sounds like you, apply today and join the team. We are seeking candidates who are looking for a long-term role.

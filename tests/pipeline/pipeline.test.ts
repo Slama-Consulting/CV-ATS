@@ -143,7 +143,19 @@ describe('runPipeline with a client', () => {
 
   it('computes full scores and returns the rewritten cv', async () => {
     const { client } = fake();
-    const { events } = await run(client);
+    // The shared offer is under 40 words, so keywords are capped at 15 before and after.
+    // The old check only passed because the verb « cherchons » counted as a missing
+    // keyword; pad with posting boilerplate (not keywords) so the cap does not apply.
+    const padded: Offer = {
+      ...offer,
+      text: `${offer.text} ${Array.from({ length: 5 }, () => 'Nous recherchons un candidat pour rejoindre notre équipe et le poste.').join(' ')}`,
+    };
+    const events: PipelineEvent[] = [];
+    await runPipeline(
+      { cv, offer: padded, client, outLang: 'fr', minRoomMs: 0, sleep: instantSleep().sleep },
+      (e) => events.push(e),
+      async () => ({ q1: 'Réduction de 20 % des coûts' }),
+    );
     const fin = events.at(-1) as Fin;
     expect(fin.type).toBe('finished');
     expect(fin.before.kind).toBe('full');

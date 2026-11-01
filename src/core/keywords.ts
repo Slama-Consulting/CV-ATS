@@ -1,4 +1,6 @@
 import type { Lang, Offer } from '../types';
+import { SKILLS } from './skillsLexicon';
+import { NOISE_EN, NOISE_FR } from './keywordNoise';
 
 const MAX_KEYWORDS = 30;
 const DEGRADED_WORDS = 40;
@@ -12,9 +14,6 @@ export const SYNONYMS: ReadonlyArray<readonly [string, string]> = [
   ['gestion de projet', 'project management'],
   ['chef de projet', 'project manager'],
   ['travail en équipe', 'teamwork'],
-  ['équipe', 'team'],
-  ['entreprise', 'company'],
-  ['compétence', 'skill'],
   ['gestion', 'management'],
   ['responsable', 'manager'],
   ['analyse', 'analysis'],
@@ -84,6 +83,7 @@ interface Tok {
   surface: string;
   norm: string;
   key: string;
+  index: number;
 }
 
 function tokenize(text: string): Tok[] {
@@ -92,7 +92,7 @@ function tokenize(text: string): Tok[] {
     const surface = m[0];
     const norm = stripAccents(surface.toLowerCase()).replace(/[^a-z0-9+#]/g, '');
     if (norm.length === 0 || /^\d+$/.test(norm)) continue;
-    out.push({ surface, norm, key: stem(norm) });
+    out.push({ surface, norm, key: stem(norm), index: m.index ?? 0 });
   }
   return out;
 }
@@ -108,61 +108,189 @@ interface Phrase {
   canonical: string;
 }
 
-const PHRASES: Phrase[] = (() => {
-  const out: Phrase[] = [];
+const { PHRASES_BY_FIRST, LEXICON_KEYS } = (() => {
+  const byTokens = new Map<string, Phrase>();
+  const lexicon = new Set<string>();
+  const add = (form: string, canonical: string): void => {
+    const tokens = keyOf(form).split(' ').filter(Boolean);
+    const id = tokens.join(' ');
+    if (tokens.length > 0 && !byTokens.has(id)) byTokens.set(id, { tokens, canonical });
+  };
   for (const [fr, en] of SYNONYMS) {
     const canonical = keyOf(en);
-    out.push({ tokens: keyOf(fr).split(' '), canonical });
-    out.push({ tokens: keyOf(en).split(' '), canonical });
+    add(fr, canonical);
+    add(en, canonical);
   }
-  return out.sort((a, b) => b.tokens.length - a.tokens.length);
+  for (const forms of SKILLS) {
+    // An entry overlapping a synonym pair adopts that pair's canonical key.
+    const known = forms.map((f) => byTokens.get(keyOf(f))).find(Boolean);
+    const canonical = known?.canonical ?? keyOf(forms[0]);
+    lexicon.add(canonical);
+    for (const f of forms) add(f, canonical);
+  }
+  const byFirst = new Map<string, Phrase[]>();
+  for (const p of byTokens.values()) {
+    const list = byFirst.get(p.tokens[0]) ?? [];
+    list.push(p);
+    byFirst.set(p.tokens[0], list);
+  }
+  for (const list of byFirst.values()) list.sort((a, b) => b.tokens.length - a.tokens.length);
+  return { PHRASES_BY_FIRST: byFirst, LEXICON_KEYS: lexicon };
 })();
+
+function noiseSet(words: readonly string[]): Set<string> {
+  const out = new Set<string>();
+  for (const w of words) {
+    // Raw forms only: adding stems would make e.g. "très" (stem "tre") swallow other words.
+    for (const t of tokenize(w)) out.add(t.norm);
+  }
+  return out;
+}
+
+const NOISE: Record<Lang, Set<string>> = { fr: noiseSet(NOISE_FR), en: noiseSet(NOISE_EN) };
+
+/** Verb inflections (FR conjugations/infinitives, EN -ing/-ed/-ize); scored down, not removed. */
+const VERB: Record<Lang, RegExp[]> = {
+  fr: [/[^i]ons$/, /ez$/, /(erez|erons|eront|era|eras)$/, /[^m]ent$/, /^.{3,}ir$/, /^.{3,}er$/],
+  en: [/^.{3,}ing$/, /^.{3,}ed$/, /(ize|ise|izes|ises|ized|ised|izing|ising)$/],
+};
+
+const W_LEXICON = 3;
+const W_CAPITAL = 1.5;
+const W_LIST = 1.3;
+const W_VERB = 0.2;
 
 interface Concept {
   key: string;
   label: string;
   /** single raw token (stop-word candidate) */
   norm?: string;
+  lexicon: boolean;
+  /** first token of the concept */
+  tok: Tok;
 }
 
-/** Concepts with synonym phrases collapsed; stop words kept, to be filtered by caller. */
+/** True when the token at `index` starts a sentence, a line or a list item. */
+function atSentenceStart(text: string, index: number): boolean {
+  for (let i = index - 1; i >= 0; i--) {
+    const ch = text[i];
+    if (ch === '\n') return true;
+    if (/\s/.test(ch)) continue;
+    return /[.!?:;•·*\-–—«"“(\[]/.test(ch);
+  }
+  return true;
+}
+
+interface LineInfo {
+  start: number;
+  /** index of the first ':' on the line, or Infinity */
+  colon: number;
+  bullet: boolean;
+  /** the line's letters are all capitals (a heading) */
+  heading: boolean;
+}
+
+/** Per-line facts computed once, so ranking stays linear on long single-line inputs. */
+function lineIndex(text: string): (index: number) => LineInfo {
+  const lines: LineInfo[] = [];
+  let start = 0;
+  for (const line of text.split('\n')) {
+    const c = line.indexOf(':');
+    const letters = line.replace(/[^\p{L}]/gu, '');
+    lines.push({
+      start,
+      colon: c === -1 ? Infinity : start + c,
+      bullet: /^\s*([-*•·–—]|\d+[.)])\s/.test(line),
+      heading: letters.length > 0 && letters === letters.toUpperCase() && letters !== letters.toLowerCase(),
+    });
+    start += line.length + 1;
+  }
+  return (index) => {
+    let lo = 0;
+    let hi = lines.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (lines[mid].start <= index) lo = mid;
+      else hi = mid - 1;
+    }
+    return lines[lo];
+  };
+}
+
+function isCapitalised(text: string, tok: Tok, line: LineInfo): boolean {
+  const first = tok.surface[0];
+  if (!first || first === first.toLowerCase() || first !== first.toUpperCase()) return false;
+  // A whole line in capitals is a heading, not a proper noun.
+  return !line.heading && !atSentenceStart(text, tok.index);
+}
+
+/** Concepts with synonym/lexicon phrases collapsed; stop words kept, to be filtered by caller. */
 function concepts(text: string): Concept[] {
   const toks = tokenize(text);
   const out: Concept[] = [];
   let i = 0;
   while (i < toks.length) {
-    const hit = PHRASES.find(
-      (p) => p.tokens.every((t, k) => toks[i + k]?.key === t),
+    const hit = PHRASES_BY_FIRST.get(toks[i].key)?.find((p) =>
+      p.tokens.every((t, k) => toks[i + k]?.key === t),
     );
     if (hit) {
+      const last = toks[i + hit.tokens.length - 1];
       out.push({
         key: hit.canonical,
-        label: toks
-          .slice(i, i + hit.tokens.length)
-          .map((t) => t.surface)
-          .join(' '),
+        // The offer's own spelling, punctuation included (CI/CD, Node.js, d'équipe).
+        label: text
+          .slice(toks[i].index, last.index + last.surface.length)
+          .replace(/\s+/g, ' '),
+        lexicon: LEXICON_KEYS.has(hit.canonical),
+        tok: toks[i],
       });
       i += hit.tokens.length;
     } else {
-      out.push({ key: toks[i].key, label: toks[i].surface, norm: toks[i].norm });
+      out.push({
+        key: toks[i].key,
+        label: toks[i].surface,
+        norm: toks[i].norm,
+        lexicon: false,
+        tok: toks[i],
+      });
       i += 1;
     }
   }
   return out;
 }
 
+/**
+ * Ranks offer concepts by score = sum over occurrences of a weight:
+ * lexicon skills ×3, capitalised mid-sentence (non-lexicon) ×1.5, in a list
+ * line or after ':' ×1.3, verb inflection (non-lexicon) ×0.2. Stop words and
+ * posting boilerplate are dropped. Ties keep first-occurrence order.
+ */
 function rank(text: string, lang: Lang): { key: string; label: string }[] {
   const stop = lang === 'fr' ? STOP_FR : STOP_EN;
-  const freq = new Map<string, { n: number; first: number; label: string }>();
+  const noise = NOISE[lang];
+  const verbs = VERB[lang];
+  const lineAt = lineIndex(text);
+  const freq = new Map<string, { score: number; first: number; label: string }>();
   concepts(text).forEach((c, idx) => {
     if (c.key.length < 2) return;
-    if (c.norm !== undefined && (stop.has(c.norm) || stop.has(c.key))) return;
+    if (!c.lexicon) {
+      if (c.norm !== undefined && (stop.has(c.norm) || stop.has(c.key))) return;
+      if (noise.has(c.key) || (c.norm !== undefined && noise.has(c.norm))) return;
+    }
+    const line = lineAt(c.tok.index);
+    const capital = !c.lexicon && isCapitalised(text, c.tok, line);
+    let w = c.lexicon ? W_LEXICON : 1;
+    if (capital) w *= W_CAPITAL;
+    if (line.bullet || line.colon < c.tok.index) w *= W_LIST;
+    if (!c.lexicon && !capital && c.norm !== undefined && verbs.some((r) => r.test(c.norm as string))) {
+      w *= W_VERB;
+    }
     const e = freq.get(c.key);
-    if (e) e.n += 1;
-    else freq.set(c.key, { n: 1, first: idx, label: c.label });
+    if (e) e.score += w;
+    else freq.set(c.key, { score: w, first: idx, label: c.label });
   });
   return [...freq.entries()]
-    .sort((a, b) => b[1].n - a[1].n || a[1].first - b[1].first)
+    .sort((a, b) => b[1].score - a[1].score || a[1].first - b[1].first)
     .slice(0, MAX_KEYWORDS)
     .map(([key, e]) => ({ key, label: e.label }));
 }

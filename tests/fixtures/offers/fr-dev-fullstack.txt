@@ -1,0 +1,31 @@
+Développeur Full Stack React / Node.js (H/F) – CDI – Lyon
+
+Qui sommes-nous ?
+Nous sommes une société de logiciels en pleine croissance et nous recherchons un développeur full stack pour rejoindre notre équipe produit. Vous travaillerez au sein d'une équipe de huit personnes et vous serez en charge de nouvelles fonctionnalités de bout en bout. Vous aurez aussi la charge de la gestion de projet technique, dans un contexte international où l'anglais courant est indispensable. Rejoindre notre entreprise, c'est rejoindre une équipe bienveillante.
+
+Vos missions
+- Concevoir et développer des interfaces en React et TypeScript
+- Développer des API REST avec Node.js et PostgreSQL
+- Conteneuriser les services avec Docker et les déployer sur AWS
+- Maintenir et améliorer la chaîne CI/CD (GitLab CI)
+- Écrire des tests unitaires et des tests end-to-end
+- Participer aux rituels Scrum et à la gestion de projet agile
+- Prendre en charge la revue de code et le support de niveau 2
+
+Profil recherché
+- Diplôme d'ingénieur ou Bac+5 en informatique
+- Au moins trois ans d'expérience en développement web
+- Très bonne maîtrise de React, TypeScript et Node.js
+- Connaissance de Docker, Kubernetes et de la méthode Scrum
+- Pratique de Git et de la chaîne CI/CD
+- Anglais courant, à l'écrit comme à l'oral
+- Autonomie, rigueur et travail d'équipe
+
+Le poste
+Le poste est basé à Lyon, avec deux jours de télétravail par semaine. Vous travaillerez avec le chef de produit et le designer. La mission principale du poste est de livrer un produit fiable.
+
+Avantages
+Salaire selon profil, tickets restaurant, mutuelle, RTT, prime annuelle et budget formation.
+
+Candidature
+Le candidat retenu rejoindra une équipe passionnée. Si ce poste vous intéresse, envoyez votre candidature : nous recherchons avant tout un profil motivé. Nous cherchons un candidat curieux, prêt à rejoindre l'aventure.
