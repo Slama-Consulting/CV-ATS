@@ -20,7 +20,7 @@ let fixture: { root: string; dist: string };
 let started: Started | undefined;
 let port = 0;
 
-async function boot(runSource: SourceRunner, extra: { searchTimeoutMs?: number } = {}): Promise<Started> {
+async function boot(runSource: SourceRunner, extra: { searchTimeoutMs?: number; settleWaitMs?: number } = {}): Promise<Started> {
   started = await startServer({ distDir: fixture.dist, port: 0, runSource, sources: SOURCES, ...extra });
   port = Number(new URL(started.url).port);
   return started;
@@ -91,13 +91,18 @@ describe('binding', () => {
     expect(s.token).toMatch(/^[0-9a-f]{48}$/);
   });
 
-  it('does not listen on any other interface', async () => {
+  it('is bound to 127.0.0.1 exactly', async () => {
+    const s = await boot(noop);
+    expect(s.address).toBe('127.0.0.1');
+  });
+
+  it('does not listen on any other interface', async (ctx) => {
     await boot(noop);
     const lan = Object.values(os.networkInterfaces())
       .flat()
       .filter((i) => i && i.family === 'IPv4' && !i.internal)
       .map((i) => i!.address);
-    expect(lan.length).toBeGreaterThan(0);
+    if (lan.length === 0) ctx.skip();
     for (const address of lan) {
       expect((await connectError(address, port))?.code, address).toBe('ECONNREFUSED');
     }
@@ -188,6 +193,30 @@ describe('/ping', () => {
     expect(r.status).toBe(405);
   });
 
+  it('forbids framing on every kind of response', async () => {
+    await boot(noop);
+    const responses: Res[] = [
+      await request({ url: started!.url, path: '/ping', headers: auth() }),
+      await request({ url: started!.url, path: '/ping' }),
+      await request({ url: started!.url, path: '/', headers: { Host: 'evil.example' } }),
+      await request({ url: started!.url, path: '/' }),
+      await request({ url: started!.url, path: '/assets/app.js' }),
+      await request({ url: started!.url, path: '/assets/app.js', method: 'HEAD' }),
+      await request({ url: started!.url, path: '/nope' }),
+      await request({ url: started!.url, path: '/assets/app.js', method: 'POST' }),
+      await request({ url: started!.url, path: '/search', headers: auth() }),
+      await post({ ...VALID, titles: [] }),
+      await post(VALID, { 'Content-Type': 'text/plain' }),
+      await post(VALID),
+      await post({ ...VALID, zone: 'x'.repeat(17 * 1024) }),
+    ];
+    expect(responses.map((r) => r.status)).toEqual([200, 403, 403, 200, 200, 200, 404, 405, 405, 400, 415, 200, 413]);
+    for (const r of responses) {
+      expect(r.headers['x-frame-options']).toBe('DENY');
+      expect(r.headers['content-security-policy']).toBe("frame-ancestors 'none'");
+    }
+  });
+
   it('sends no CORS header, not even on OPTIONS or errors', async () => {
     await boot(noop);
     const same = { Origin: `http://127.0.0.1:${port}` };
@@ -227,6 +256,23 @@ describe('static serving', () => {
     const r = await request({ url: s.url, path: '/' });
     expect(r.body).toContain(`<meta name="engine-token" content="${s.token}">`);
     expect(r.body).toContain('<p>bare</p>');
+  });
+
+  it('injects after <head>, else after the doctype, never before it', async () => {
+    const cases: Array<[string, (t: string) => string]> = [
+      ['<!doctype html><html><head lang="x"><title>t</title></head><body></body></html>', (t) => `<!doctype html><html><head lang="x">${t}<title>t</title></head><body></body></html>`],
+      ['<!DOCTYPE html>\n<p>no head</p>', (t) => `<!DOCTYPE html>${t}\n<p>no head</p>`],
+      ['<!doctype html><header>h</header>', (t) => `<!doctype html>${t}<header>h</header>`],
+      ['<p>bare</p>', (t) => `${t}<p>bare</p>`],
+    ];
+    for (const [html, expected] of cases) {
+      fs.writeFileSync(path.join(fixture.dist, 'index.html'), html);
+      const s = await boot(noop);
+      const r = await request({ url: s.url, path: '/' });
+      expect(r.body, html).toBe(expected(`<meta name="engine-token" content="${s.token}">`));
+      await s.close();
+      started = undefined;
+    }
   });
 
   it('serves each asset with the right content type and nosniff', async () => {
@@ -315,18 +361,66 @@ describe('static serving', () => {
     }
   });
 
-  it('does not follow a symlink that points outside distDir', async (ctx) => {
+  function trySymlink(target: string, link: string, type: 'file' | 'junction'): boolean {
     try {
-      fs.symlinkSync(path.join(fixture.root, 'secret.txt'), path.join(fixture.dist, 'link.txt'), 'file');
-      fs.symlinkSync(fixture.root, path.join(fixture.dist, 'linkdir'), 'junction');
-    } catch {
-      ctx.skip();
+      fs.symlinkSync(target, link, type);
+      return true;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === 'EPERM' || code === 'EACCES') return false;
+      throw e;
     }
+  }
+
+  it('does not follow a directory junction that points outside distDir', async (ctx) => {
+    // Junctions need no privilege on Windows; elsewhere this is an ordinary directory symlink.
+    if (!trySymlink(fixture.root, path.join(fixture.dist, 'linkdir'), 'junction')) ctx.skip();
     const s = await boot(noop);
-    for (const p of ['/link.txt', '/linkdir/secret.txt']) {
+    const r = await request({ url: s.url, path: '/linkdir/secret.txt' });
+    expect(r.status).toBe(404);
+    expect(r.body).not.toContain('TOP-SECRET');
+  });
+
+  it('does not follow a file symlink that points outside distDir', async (ctx) => {
+    if (!trySymlink(path.join(fixture.root, 'secret.txt'), path.join(fixture.dist, 'link.txt'), 'file')) ctx.skip();
+    const s = await boot(noop);
+    const r = await request({ url: s.url, path: '/link.txt' });
+    expect(r.status).toBe(404);
+    expect(r.body).not.toContain('TOP-SECRET');
+  });
+
+  it('does not serve a visible symlink whose target is a dotfile', async (ctx) => {
+    if (!trySymlink(path.join(fixture.dist, '.hidden'), path.join(fixture.dist, 'visible.txt'), 'file')) ctx.skip();
+    const s = await boot(noop);
+    const r = await request({ url: s.url, path: '/visible.txt' });
+    expect(r.status).toBe(404);
+    expect(r.body).not.toContain('dot');
+  });
+
+  it('404 for 8.3-style segments (~digit), even when such a file exists', async () => {
+    fs.writeFileSync(path.join(fixture.dist, 'ENV~1'), 'short');
+    fs.writeFileSync(path.join(fixture.dist, 'a~1.txt'), 'short');
+    const s = await boot(noop);
+    for (const p of ['/ENV~1', '/a~1.txt', '/env~2', '/assets/%7E1']) {
       const r = await request({ url: s.url, path: p });
       expect(r.status, p).toBe(404);
-      expect(r.body, p).not.toContain('TOP-SECRET');
+      expect(r.body, p).not.toContain('short');
+    }
+  });
+
+  it.runIf(process.platform === 'win32')('serves the site when distDir has another drive-letter case', async () => {
+    const lower = fixture.dist[0]!.toLowerCase() + fixture.dist.slice(1);
+    const upper = fixture.dist[0]!.toUpperCase() + fixture.dist.slice(1);
+    const mixed = lower.replace(/\\[^\\]+$/, (m) => m.toUpperCase());
+    for (const dir of [lower, upper, mixed, lower.replace(/\\/g, '/')]) {
+      started = await startServer({ distDir: dir, port: 0, runSource: noop });
+      for (const [route, status] of [['/', 200], ['/assets/app.js', 200], ['/../secret.txt', 404], ['/..%5csecret.txt', 404]] as const) {
+        const r = await request({ url: started.url, path: route });
+        expect(r.status, `${dir} ${route}`).toBe(status);
+        expect(r.body).not.toContain('TOP-SECRET');
+      }
+      await started.close();
+      started = undefined;
     }
   });
 
@@ -491,6 +585,131 @@ describe('POST /search: validation', () => {
     expect(seen).toEqual([expectedReq, expectedReq]);
     const ten = await post({ ...VALID, titles: Array.from({ length: 10 }, (_, i) => `t${i}`), maxPerSource: 1, zone: '' });
     expect(ten.status).toBe(200);
+  });
+});
+
+describe('POST /search: hardening', () => {
+  it('each runner gets its own copy of the request arrays', async () => {
+    const seen: string[][] = [];
+    await boot(async (_id, req) => {
+      seen.push([...req.titles]);
+      req.titles.push('INJECTED');
+      req.titles[0] = 'CHANGED';
+      req.sourceIds.length = 0;
+    });
+    const r = await post({ ...VALID, titles: ['Architecte'], sourceIds: ['free-work', 'other'] });
+    expect(r.status).toBe(200);
+    expect(seen).toEqual([['Architecte'], ['Architecte']]);
+  });
+
+  it('caps string lengths in listings (exact values)', async () => {
+    await boot(async (id, _req, emit) => {
+      const big = (n: number) => 'x'.repeat(n);
+      emit({
+        type: 'listing',
+        listing: {
+          ...makeListing('i'.repeat(300), id),
+          title: big(300),
+          company: big(300),
+          via: big(300),
+          location: big(300),
+          postedAt: big(300),
+          description: big(9000),
+          url: 'https://e.co/' + big(487),
+        },
+      });
+      emit({ type: 'listing', listing: { ...makeListing('2', id), url: 'https://e.co/' + big(488) } });
+    });
+    const events = parseSse((await post(VALID)).body);
+    const l = (events[0] as Extract<EngineEvent, { type: 'listing' }>).listing;
+    expect(l.id).toBe('i'.repeat(200));
+    expect(l.title).toBe('x'.repeat(200));
+    expect(l.company).toBe('x'.repeat(120));
+    expect(l.via).toBe('x'.repeat(120));
+    expect(l.location).toBe('x'.repeat(120));
+    expect(l.postedAt).toBe('x'.repeat(40));
+    expect(l.description).toBe('x'.repeat(6000));
+    expect(l.url).toBe('https://e.co/' + 'x'.repeat(487));
+    expect((events[1] as Extract<EngineEvent, { type: 'listing' }>).listing.url).toBeUndefined();
+  });
+
+  it('drops a client that stays stalled (backpressure), aborting the runners and freeing the slot', async () => {
+    const ids = Array.from({ length: 10 }, (_, i) => ({ id: `s${i}`, label: `S${i}` }));
+    let signal: AbortSignal | undefined;
+    started = await startServer({
+      distDir: fixture.dist,
+      port: 0,
+      sources: ids,
+      stallTimeoutMs: 200,
+      runSource: async (id, _req, emit, sig) => {
+        signal = sig;
+        const description = 'd'.repeat(6000);
+        for (let i = 0; i < 200 && !sig.aborted; i++) {
+          emit({ type: 'listing', listing: { ...makeListing(`${id}-${i}`, id), description } });
+        }
+      },
+    });
+    port = Number(new URL(started.url).port);
+    const sock = net.connect({ host: '127.0.0.1', port });
+    sock.on('error', () => {});
+    sock.pause();
+    await new Promise<void>((r) => sock.once('connect', () => r()));
+    const body = JSON.stringify({ titles: ['a'], sourceIds: ids.map((i) => i.id), maxPerSource: 200, zone: '' });
+    sock.write(
+      [
+        'POST /search HTTP/1.1',
+        `Host: 127.0.0.1:${port}`,
+        `X-Engine-Token: ${started.token}`,
+        'Content-Type: application/json',
+        `Content-Length: ${Buffer.byteLength(body)}`,
+        '',
+        body,
+      ].join('\r\n'),
+    );
+    await until(() => signal?.aborted === true, 8000);
+    await until(async () => (await post({ ...VALID, sourceIds: ['s0'], maxPerSource: 1 })).status === 200, 5000);
+    sock.destroy();
+  }, 20000);
+
+  it('a new search waits for the previous runner to settle', async () => {
+    const log: string[] = [];
+    let call = 0;
+    await boot(
+      async (id, _req, emit) => {
+        const n = ++call;
+        log.push(`start ${n}`);
+        emit({ type: 'source_started', sourceId: id });
+        if (n === 1) await new Promise((r) => setTimeout(r, 150));
+        log.push(`end ${n}`);
+      },
+      { searchTimeoutMs: 30 },
+    );
+    const first = await post(VALID);
+    expect(parseSse(first.body).at(-1)).toEqual({ type: 'done' });
+    expect(log).toEqual(['start 1']);
+    const second = await post(VALID);
+    expect(second.status).toBe(200);
+    expect(log).toEqual(['start 1', 'end 1', 'start 2', 'end 2']);
+  });
+
+  it('the wait for a stuck runner is capped', async () => {
+    let call = 0;
+    const starts: number[] = [];
+    await boot(
+      async () => {
+        starts.push(++call);
+        if (call === 1) await new Promise(() => {});
+      },
+      { searchTimeoutMs: 20, settleWaitMs: 150 },
+    );
+    await post(VALID);
+    const t0 = Date.now();
+    const r = await post(VALID);
+    const waited = Date.now() - t0;
+    expect(r.status).toBe(200);
+    expect(starts).toEqual([1, 2]);
+    expect(waited).toBeGreaterThanOrEqual(140);
+    expect(waited).toBeLessThan(3000);
   });
 });
 
@@ -718,7 +937,7 @@ describe('POST /search: streaming', () => {
       async () => {
         await new Promise(() => {});
       },
-      { searchTimeoutMs: 50 },
+      { searchTimeoutMs: 50, settleWaitMs: 50 },
     );
     const r = await post(VALID);
     expect(parseSse(r.body).at(-1)).toEqual({ type: 'done' });

@@ -26,10 +26,16 @@ export interface StartServerOptions {
   sources?: EngineSource[];
   /** Request-level timeout of a search. Default 10 minutes (only tests lower it). */
   searchTimeoutMs?: number;
+  /** A client that does not read for this long is dropped. Default 30 s (only tests lower it). */
+  stallTimeoutMs?: number;
+  /** Max wait for the previous run's runners to settle before a new search starts. Default 5 s. */
+  settleWaitMs?: number;
 }
 
 export interface RunningServer {
   url: string;
+  /** The address the server is bound to (always 127.0.0.1). */
+  address: string;
   token: string;
   close(): Promise<void>;
 }
@@ -37,6 +43,8 @@ export interface RunningServer {
 export const DEFAULT_PORT = 8787;
 export const MAX_BODY_BYTES = 16 * 1024;
 export const SEARCH_TIMEOUT_MS = 10 * 60 * 1000;
+export const STALL_TIMEOUT_MS = 30 * 1000;
+export const SETTLE_WAIT_MS = 5 * 1000;
 
 const VERSION = (() => {
   try {
@@ -105,8 +113,8 @@ const CONTRACTS = new Set(['freelance', 'cdi', 'cdd', 'other', 'unknown']);
 const REMOTES = new Set(['full', 'partial', 'none', 'unknown']);
 const REASONS = new Set(['blocked', 'timeout', 'changed', 'forbidden']);
 
-function optString(v: unknown): string | undefined {
-  return typeof v === 'string' ? v : undefined;
+function optString(v: unknown, max: number): string | undefined {
+  return typeof v === 'string' ? v.slice(0, max) : undefined;
 }
 function optNumber(v: unknown): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
@@ -121,14 +129,13 @@ function cleanListing(raw: unknown, sourceId: string): Listing | null {
   if (raw.lang !== 'fr' && raw.lang !== 'en') return null;
 
   // Built in the declaration order of Listing so the wire format is stable.
-  const out: Listing = { id: raw.id, sourceId, title: raw.title } as Listing;
-  const company = optString(raw.company);
+  const out: Listing = { id: raw.id.slice(0, 200), sourceId, title: raw.title.slice(0, 200) } as Listing;
+  const company = optString(raw.company, 120);
   if (company !== undefined) out.company = company;
-  const via = optString(raw.via);
+  const via = optString(raw.via, 120);
   if (via !== undefined) out.via = via;
-  const url = optString(raw.url);
-  // The page renders this as a link: only plain web URLs.
-  if (url !== undefined && /^https?:\/\//i.test(url)) out.url = url;
+  // The page renders this as a link: only plain web URLs (too long => dropped, a cut URL would point elsewhere).
+  if (typeof raw.url === 'string' && raw.url.length <= 500 && /^https?:\/\//i.test(raw.url)) out.url = raw.url;
   out.contract = raw.contract as Listing['contract'];
   out.remote = raw.remote as Listing['remote'];
   const days = optNumber(raw.onSiteDaysPerWeek);
@@ -141,14 +148,14 @@ function cleanListing(raw: unknown, sourceId: string): Listing | null {
       ...(min !== undefined ? { min } : {}),
       ...(max !== undefined ? { max } : {}),
       unit: raw.rate.unit,
-      currency: raw.rate.currency,
+      currency: raw.rate.currency.slice(0, 10),
     };
   }
-  const location = optString(raw.location);
+  const location = optString(raw.location, 120);
   if (location !== undefined) out.location = location;
-  const postedAt = optString(raw.postedAt);
+  const postedAt = optString(raw.postedAt, 40);
   if (postedAt !== undefined) out.postedAt = postedAt;
-  out.description = raw.description;
+  out.description = raw.description.slice(0, 6000);
   out.lang = raw.lang;
   return out;
 }
@@ -189,6 +196,15 @@ function sanitizeEvent(raw: unknown, sourceId: string, state: SourceState, max: 
 
 // ---------------------------------------------------------------- helpers
 
+/** After <head>, else after the doctype, never before it (a leading tag would force quirks mode). */
+function injectMeta(html: string, meta: string): string {
+  const head = /<head(?=[\s>])[^>]*>/i.exec(html);
+  if (head) return html.slice(0, head.index + head[0].length) + meta + html.slice(head.index + head[0].length);
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
+  if (doctype) return html.slice(0, doctype[0].length) + meta + html.slice(doctype[0].length);
+  return meta + html;
+}
+
 function deny(res: http.ServerResponse): void {
   res.writeHead(403, { 'Content-Length': '0', 'Cache-Control': 'no-store' });
   res.end();
@@ -206,12 +222,16 @@ function headerValue(v: string | string[] | undefined): string | undefined {
 // ---------------------------------------------------------------- server
 
 export async function startServer(opts: StartServerOptions): Promise<RunningServer> {
-  const distReal = fs.realpathSync(opts.distDir);
+  const distReal = fs.realpathSync.native(opts.distDir);
   const token = generateToken();
   const sources = (opts.sources ?? []).map((s) => ({ id: s.id, label: s.label }));
   const knownIds: ReadonlySet<string> = new Set(sources.map((s) => s.id));
   const timeoutMs = opts.searchTimeoutMs ?? SEARCH_TIMEOUT_MS;
   const requestedPort = opts.port ?? DEFAULT_PORT;
+  const stallMs = opts.stallTimeoutMs ?? STALL_TIMEOUT_MS;
+  const settleMs = opts.settleWaitMs ?? SETTLE_WAIT_MS;
+  /** Runner promises that may still be running after their search was cut short. */
+  const outstanding = new Set<Promise<unknown>>();
 
   let boundPort = requestedPort;
   let active: { ctl: AbortController; settled: Promise<void> } | null = null;
@@ -227,7 +247,8 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     }
     if (decoded.includes('\0') || decoded.includes('\\') || decoded.includes(':')) return null;
     const segments = decoded.split('/').filter((s) => s !== '');
-    if (segments.some((s) => s === '.' || s === '..' || s.startsWith('.'))) return null;
+    // '~<digit>' blocks Windows 8.3 short names (ENV~1 -> .env).
+    if (segments.some((s) => s === '.' || s === '..' || s.startsWith('.') || /~\d/.test(s))) return null;
     if (segments.length === 0) segments.push('index.html');
     let real: string;
     try {
@@ -236,6 +257,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       return null;
     }
     if (real !== distReal && !real.startsWith(distReal + path.sep)) return null;
+    if (path.basename(real).startsWith('.')) return null;
     try {
       if (!(await fs.promises.stat(real)).isFile()) return null;
     } catch {
@@ -253,10 +275,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
     if (path.dirname(file) === distReal && path.basename(file) === 'index.html') {
       const html = await fs.promises.readFile(file, 'utf8');
       const meta = `<meta name="engine-token" content="${token}">`;
-      const body = Buffer.from(
-        /<\/head>/i.test(html) ? html.replace(/<\/head>/i, () => `${meta}</head>`) : `${meta}${html}`,
-        'utf8',
-      );
+      const body = Buffer.from(injectMeta(html, meta), 'utf8');
       res.writeHead(200, { 'Content-Type': type, 'Content-Length': body.length, 'Cache-Control': 'no-store' });
       res.end(req.method === 'HEAD' ? undefined : body);
       return;
@@ -336,15 +355,28 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
 
     let finished = false;
     let timedOut = false;
+    res.on('close', () => {
+      if (!finished) ctl.abort();
+    });
+    const aborted = new Promise<'aborted'>((r) => ctl.signal.addEventListener('abort', () => r('aborted'), { once: true }));
+
+    // Runners left over from a cut-short search get a bounded chance to finish first.
+    if (outstanding.size > 0) {
+      let wait: NodeJS.Timeout | undefined;
+      await Promise.race([
+        Promise.allSettled([...outstanding]),
+        new Promise<void>((r) => (wait = setTimeout(r, settleMs))),
+        aborted,
+      ]);
+      clearTimeout(wait);
+    }
+
+    // The request timeout runs from the start of the stream, not from the wait above.
     const timer = setTimeout(() => {
       timedOut = true;
       ctl.abort();
     }, timeoutMs);
     timer.unref();
-    res.on('close', () => {
-      if (!finished) ctl.abort();
-    });
-    const aborted = new Promise<'aborted'>((r) => ctl.signal.addEventListener('abort', () => r('aborted'), { once: true }));
 
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
@@ -352,10 +384,29 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
       Connection: 'keep-alive',
     });
     res.flushHeaders();
+    let stallTimer: NodeJS.Timeout | undefined;
     const send = (e: EngineEvent): void => {
       if (res.destroyed || res.writableEnded) return;
-      res.write(`data: ${JSON.stringify(e)}\n\n`);
+      if (!res.write(`data: ${JSON.stringify(e)}\n\n`) && !stallTimer) {
+        // Backpressure: a client that stays stalled is dropped instead of piling up memory.
+        stallTimer = setTimeout(() => {
+          ctl.abort();
+          res.destroy();
+        }, stallMs);
+        stallTimer.unref();
+        res.once('drain', () => {
+          clearTimeout(stallTimer);
+          stallTimer = undefined;
+        });
+      }
     };
+    const drained = (): Promise<void> =>
+      res.writableNeedDrain && !res.destroyed
+        ? new Promise<void>((r) => {
+            res.once('drain', () => r());
+            res.once('close', () => r());
+          })
+        : Promise.resolve();
 
     try {
       for (const id of request.sourceIds) {
@@ -368,7 +419,15 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
         };
         let threw = false;
         try {
-          const run = (async () => opts.runSource(id, { ...request }, emit, ctl.signal))();
+          const run = (async () =>
+            opts.runSource(
+              id,
+              { ...request, titles: [...request.titles], sourceIds: [...request.sourceIds] },
+              emit,
+              ctl.signal,
+            ))();
+          const tracked: Promise<unknown> = run.catch(() => {}).finally(() => outstanding.delete(tracked));
+          outstanding.add(tracked);
           await Promise.race([run, aborted]);
         } catch {
           threw = true;
@@ -378,11 +437,14 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
           if (threw && !ctl.signal.aborted) send({ type: 'source_error', sourceId: id, reason: 'changed' });
           else if (timedOut) send({ type: 'source_error', sourceId: id, reason: 'timeout' });
         }
+        await Promise.race([drained(), aborted]);
       }
     } finally {
       finished = true;
       clearTimeout(timer);
+      clearTimeout(stallTimer);
       send({ type: 'done' });
+      clearTimeout(stallTimer);
       if (!res.destroyed && !res.writableEnded) res.end();
       active = null;
       finish();
@@ -392,6 +454,8 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   // ---- routing
   const server = http.createServer((req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
     if (!isAllowedSameOrigin(req.headers, boundPort)) return deny(res);
 
     const rawPath = (req.url ?? '/').split('?')[0]!.split('#')[0]!;
@@ -429,6 +493,7 @@ export async function startServer(opts: StartServerOptions): Promise<RunningServ
   let closing: Promise<void> | null = null;
   return {
     url: `http://127.0.0.1:${boundPort}`,
+    address: (server.address() as AddressInfo).address,
     token,
     close(): Promise<void> {
       closing ??= (async () => {
