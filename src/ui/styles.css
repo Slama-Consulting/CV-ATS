@@ -985,10 +985,175 @@ h1[tabindex='-1']:focus-visible {
   font-weight: 600;
 }
 
+/* --- Model CV (Fonction 2) --- */
+.model-screen {
+  display: grid;
+  gap: 8px;
+}
+.model-head {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--ui-line);
+}
+.model-head .card__title {
+  margin: 0;
+}
+.model-grid {
+  display: grid;
+  gap: 10px;
+}
+.model-card {
+  position: relative;
+}
+.model-card__radio {
+  position: absolute;
+  top: 18px;
+  left: 16px;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--ui-accent);
+}
+.model-card__body {
+  display: grid;
+  gap: 4px;
+  min-height: 44px;
+  padding: 14px 14px 14px 50px;
+  border: 1.5px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-card);
+  color: var(--ui-ink);
+  cursor: pointer;
+}
+.model-card__radio:checked + .model-card__body {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
+}
+.model-card__radio:focus-visible + .model-card__body {
+  outline: 3px solid var(--ui-focus);
+  outline-offset: 2px;
+}
+.model-card__name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+}
+.model-card__desc {
+  color: var(--ui-muted);
+  font-size: 0.9rem;
+}
+.swatches {
+  display: inline-flex;
+  gap: 4px;
+}
+.swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid var(--ui-line-strong);
+}
+.model-upload {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  margin-top: 14px;
+}
+.model-upload .note {
+  margin-top: 0;
+}
+.confirm {
+  display: grid;
+  gap: 4px;
+}
+.confirm[hidden] {
+  display: none;
+}
+.confirm__title {
+  margin: 0;
+  font-weight: 750;
+}
+.confirm__text {
+  margin: 0;
+}
+.confirm .actions {
+  margin-top: 8px;
+}
+.progress {
+  margin: 0;
+  font-weight: 650;
+}
+.progress:empty {
+  display: none;
+}
+.ats-warning {
+  font-weight: 600;
+  border-left: 4px solid currentColor;
+}
+.model-result .screen__head .note {
+  margin: 0;
+}
+.model-narrow-hint {
+  display: none;
+}
+
+/* The model's look: only allow-listed custom properties set by applyModelStyle. */
+.cv-model {
+  font-family: var(--cv-body-font, var(--ui-font));
+}
+.cv-model .md h1,
+.cv-model .md h2,
+.cv-model .md h3 {
+  font-family: var(--cv-heading-font, var(--ui-font));
+}
+.cv-model .md h1 {
+  color: var(--cv-accent, #1f1b17);
+}
+.cv-model .md h2 {
+  color: var(--cv-accent, #7a3412);
+  border-bottom-color: var(--cv-rule, #b4501f);
+}
+.cv-model[data-columns='2'] .md {
+  column-count: 2;
+  column-gap: 28px;
+  column-rule: 1px solid var(--cv-rule, #d8cfc2);
+}
+.cv-model[data-columns='2'] .md > h1,
+.cv-model[data-columns='2'] .md > h1 + p {
+  column-span: all;
+}
+.cv-model[data-columns='2'] .md > h2:first-of-type {
+  margin-top: 4px;
+}
+.cv-model[data-columns='2'] .md h2,
+.cv-model[data-columns='2'] .md h3 {
+  break-after: avoid;
+  break-inside: avoid;
+}
+.cv-model[data-columns='2'] .md li,
+.cv-model[data-columns='2'] .md p {
+  break-inside: avoid;
+}
+@media screen and (max-width: 559px) {
+  .cv-model[data-columns='2'] .md {
+    column-count: 1;
+    column-rule: none;
+  }
+  .model-narrow-hint {
+    display: block;
+  }
+}
+
 /* --- Wider screens --- */
 @media (min-width: 640px) {
   :root {
     --ui-gutter: 24px;
+  }
+  .model-grid {
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   }
   .card {
     padding: 24px;
@@ -1082,6 +1247,9 @@ h1[tabindex='-1']:focus-visible {
     font-size: 10.5pt;
     line-height: 1.4;
     color: #111111;
+  }
+  body.is-printing #print-root.cv-model {
+    font-family: var(--cv-body-font, var(--ui-font));
   }
   #print-root .md h1 {
     font-size: 20pt;

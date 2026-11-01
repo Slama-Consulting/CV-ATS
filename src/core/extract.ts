@@ -128,6 +128,28 @@ async function extractPdf(file: File, deps: ExtractDeps): Promise<ExtractedDoc> 
   }
 }
 
+/**
+ * Renders the first `max` pages of a PDF to image data URLs, whether or not the
+ * PDF has text (used for model CVs, where the look matters, not the text).
+ * The 10-page limit does not apply: only the first pages are ever rendered.
+ */
+export async function renderPages(file: File, opts: { max: number }, deps: ExtractDeps = {}): Promise<string[]> {
+  const pdfjs = await loadPdfjs();
+  const data = new Uint8Array(await file.arrayBuffer());
+  const task = pdfjs.getDocument({ data, ...(await nodeOptions()) });
+  const pdf = await task.promise;
+  try {
+    const render = deps.renderPage ?? browserRenderer;
+    const images: string[] = [];
+    for (let i = 1; i <= Math.min(pdf.numPages, Math.max(0, opts.max)); i++) {
+      images.push(await render(await pdf.getPage(i)));
+    }
+    return images;
+  } finally {
+    await task.destroy();
+  }
+}
+
 async function extractDocx(file: File): Promise<ExtractedDoc> {
   const mammoth = await import('mammoth');
   const arrayBuffer = await file.arrayBuffer();

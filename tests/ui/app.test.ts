@@ -7,6 +7,7 @@ import { setLang } from '../../src/i18n';
 import type { PipelineEvent, PipelineInput, Question } from '../../src/pipeline/pipeline';
 import { AiError, type ExtractedDoc, type Finding } from '../../src/types';
 import { createApp, registerModelCvScreen, type AppContext, type AppDeps } from '../../src/ui/app';
+import { mountModelCv } from '../../src/ui/screens/modelcv';
 
 const CV_TEXT =
   'Jane Doe\njane@example.com\nExpérience\nDéveloppeuse Python chez Acme 2019 - 2023\nCompétences : Python, SQL, Docker, tests automatisés.';
@@ -78,6 +79,7 @@ function mount(opts: { script?: Script; extract?: AppDeps['extractDocument']; cl
     runPipeline: pipeline as unknown as AppDeps['runPipeline'],
     extractDocument: opts.extract ?? (async () => ({ text: CV_TEXT, pages: 1, hasText: true })),
     mountScene: vi.fn(() => scene),
+    loadModelFile: vi.fn(async () => ['data:image/jpeg;base64,P1']),
     exportPdf,
     confirm,
     storage: () => window.localStorage,
@@ -567,6 +569,61 @@ describe('model CV tab', () => {
     expect(ctx.getUiLang()).toBe('fr');
     expect(ctx.getClient()).toBeDefined();
     expect(['fr', 'en']).toContain(ctx.getOutLang());
+  });
+
+  it('calls the screen cleanup when leaving the tab, and remounts on return', () => {
+    const cleanup = vi.fn();
+    const mountFn = vi.fn((root: HTMLElement) => {
+      root.appendChild(document.createElement('p'));
+      return cleanup;
+    });
+    registerModelCvScreen(mountFn);
+    const h = mount();
+    $<HTMLButtonElement>(h.root, '#tab-model').click();
+    expect(mountFn).toHaveBeenCalledTimes(1);
+    $<HTMLButtonElement>(h.root, '#tab-analyze').click();
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    expect($(h.root, '#panel-model').childNodes).toHaveLength(0);
+    $<HTMLButtonElement>(h.root, '#tab-model').click();
+    expect(mountFn).toHaveBeenCalledTimes(2);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls the cleanup before remounting on a language switch, and on destroy', () => {
+    const cleanup = vi.fn();
+    const mountFn = vi.fn((root: HTMLElement) => {
+      root.appendChild(document.createElement('p'));
+      return cleanup;
+    });
+    registerModelCvScreen(mountFn);
+    const h = mount();
+    $<HTMLButtonElement>(h.root, '#tab-model').click();
+    $<HTMLButtonElement>(h.root, '[data-lang="en"]').click();
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    expect(mountFn).toHaveBeenCalledTimes(2);
+    expect(cleanup.mock.invocationCallOrder[0]).toBeLessThan(mountFn.mock.invocationCallOrder[1]);
+    h.app.destroy();
+    expect(cleanup).toHaveBeenCalledTimes(2);
+  });
+
+  it('accepts a mount without cleanup (contract stays optional)', () => {
+    registerModelCvScreen((root) => {
+      root.appendChild(document.createElement('p'));
+    });
+    const h = mount();
+    $<HTMLButtonElement>(h.root, '#tab-model').click();
+    expect(() => $<HTMLButtonElement>(h.root, '#tab-analyze').click()).not.toThrow();
+  });
+
+  it('the real model screen keeps its inputs across a language switch', () => {
+    registerModelCvScreen(mountModelCv);
+    const h = mount();
+    $<HTMLButtonElement>(h.root, '#tab-model').click();
+    type($(h.root, '#mcv-text'), CV_TEXT);
+    $<HTMLButtonElement>(h.root, '[data-lang="en"]').click();
+    expect($<HTMLTextAreaElement>(h.root, '#mcv-text').value).toBe(CV_TEXT);
+    expect(h.root.querySelectorAll('#mcv-form')).toHaveLength(1);
+    expect($(h.root, '#mcv-form').textContent).toMatch(/model/i);
   });
 });
 

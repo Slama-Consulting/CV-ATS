@@ -45,3 +45,15 @@ export function focusHeading(el: HTMLElement | null | undefined): void {
   if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
   el.focus();
 }
+
+/** Label + control + optional hint, wired with for / aria-describedby. */
+export function field(id: string, label: string, control: HTMLElement, hint?: string): HTMLElement {
+  if (hint) control.setAttribute('aria-describedby', `${id}-hint`);
+  return h(
+    'div',
+    { class: 'field-group' },
+    h('label', { for: id, class: 'label' }, label),
+    control,
+    hint ? h('p', { id: `${id}-hint`, class: 'hint' }, hint) : null,
+  );
+}

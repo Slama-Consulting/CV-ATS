@@ -3,13 +3,15 @@
 // storage) goes through AppDeps so tests run with fakes, no network, no timers.
 import { createClient, type AiClient } from '../ai/client';
 import { MAX_CV_CHARS, MAX_OFFER_CHARS } from '../ai/untrusted';
-import { ExtractError, extractDocument, extractFromText } from '../core/extract';
+import { extractDocument } from '../core/extract';
+import { browserDownscale, loadModelFile } from '../core/modelFile';
 import { compareKeywords } from '../core/keywords';
 import { detectLangConfident } from '../core/lang';
 import { getLang, setLang, t } from '../i18n';
 import { runPipeline, type PipelineEvent } from '../pipeline/pipeline';
 import { AiError, type ExtractedDoc, type Lang, type Offer } from '../types';
 import { focusHeading, h } from './dom';
+import { currentCvText, formatEur, loadCvFile, resolveCvInput } from './cvInput';
 import { countPlaceholders, renderMarkdown } from './markdown';
 import { exportPdf } from './pdfExport';
 import { renderEditor } from './screens/editor';
@@ -29,7 +31,10 @@ export interface AppDeps {
   runPipeline: typeof runPipeline;
   extractDocument(file: File): Promise<ExtractedDoc>;
   mountScene(root: HTMLElement): SceneLike;
-  exportPdf(html: string): void;
+  /** Model CV file (PDF or image) → page images, size and type checked first. */
+  loadModelFile(file: File): Promise<string[]>;
+  /** `styleVars` are re-sanitized by exportPdf (fixed key allow-list). */
+  exportPdf(html: string, styleVars?: Record<string, string>): void;
   confirm(message: string): boolean;
   /** May throw (private mode, blocked storage): every access is guarded. */
   storage(): Storage | undefined;
@@ -39,9 +44,17 @@ export interface AppContext {
   getClient(): AiClient | undefined;
   getUiLang(): Lang;
   getOutLang(): Lang;
+  extractDocument(file: File): Promise<ExtractedDoc>;
+  loadModelFile(file: File): Promise<string[]>;
+  exportPdf(html: string, styleVars?: Record<string, string>): void;
+  confirm(message: string): boolean;
 }
 
-export type ModelCvMount = (root: HTMLElement, ctx: AppContext) => void;
+/**
+ * Mounts the model-CV screen into `root`. May return a cleanup, called before the
+ * panel is emptied (tab left, language switch, screen rebuilt, app destroyed).
+ */
+export type ModelCvMount = (root: HTMLElement, ctx: AppContext) => (() => void) | void;
 
 let modelMount: ModelCvMount | undefined;
 
@@ -68,6 +81,7 @@ function defaultDeps(): AppDeps {
     runPipeline,
     extractDocument: (f) => extractDocument(f),
     mountScene: (root) => mountScene(root),
+    loadModelFile: (f) => loadModelFile(f, { downscale: browserDownscale }),
     exportPdf,
     confirm: (m) => window.confirm(m),
     storage: () => window.localStorage,
@@ -127,6 +141,10 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     getClient,
     getUiLang: () => getLang(),
     getOutLang: () => state.outLang,
+    extractDocument: (f) => deps.extractDocument(f),
+    loadModelFile: (f) => deps.loadModelFile(f),
+    exportPdf: (html, vars) => deps.exportPdf(html, vars),
+    confirm: (m) => deps.confirm(m),
   };
 
   // --- Shell ---
@@ -227,6 +245,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
       submit,
       selectTab,
       mountModel,
+      unmountModel,
       costLine,
       setKey: (v) => {
         state.key = v;
@@ -251,34 +270,30 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     inputView()?.setTab(tab);
   }
 
+  let modelCleanup: (() => void) | undefined;
+
   function mountModel(panel: HTMLElement): void {
+    unmountModel();
     if (modelMount) {
-      modelMount(panel, ctx);
+      modelCleanup = modelMount(panel, ctx) ?? undefined;
     } else {
       panel.replaceChildren(h('div', { class: 'card soon' }, h('p', { class: 'soon__text' }, t('ui.model.soon'))));
     }
   }
 
+  function unmountModel(): void {
+    const cleanup = modelCleanup;
+    modelCleanup = undefined;
+    cleanup?.();
+  }
+
   function costLine(): string {
     const client = getClient();
     if (!client) return t('ui.cost.free');
-    const cvChars = Math.min(currentCvText().length, MAX_CV_CHARS);
+    const cvChars = Math.min(currentCvText(state.cvFile, state.cvText).length, MAX_CV_CHARS);
     const offerChars = Math.min(state.offerText.trim().length, MAX_OFFER_CHARS);
     const eur = client.estimateCostEur(CALLS * (cvChars + offerChars + PROMPT_OVERHEAD_CHARS), OUTPUT_TOKENS);
-    const fmt = new Intl.NumberFormat(getLang() === 'fr' ? 'fr-FR' : 'en-GB', {
-      style: 'currency',
-      currency: 'EUR',
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-    const cost = eur < 0.01 ? `< ${fmt.format(0.01)}` : fmt.format(eur);
-    return t('ui.cost.estimate', { cost });
-  }
-
-  function currentCvText(): string {
-    const f = state.cvFile;
-    if (f?.status === 'ok' && f.doc?.hasText) return f.doc.text;
-    return state.cvText.trim();
+    return t('ui.cost.estimate', { cost: formatEur(eur, getLang()) });
   }
 
   async function pickFile(file: File): Promise<void> {
@@ -286,21 +301,9 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     state.cvFile = entry;
     state.formError = undefined;
     refreshInput();
-    try {
-      const doc = await deps.extractDocument(file);
-      if (state.cvFile !== entry) return;
-      entry.status = 'ok';
-      entry.doc = doc;
-    } catch (e) {
-      if (state.cvFile !== entry) return;
-      entry.status = 'error';
-      if (e instanceof ExtractError) {
-        entry.error = e.kind;
-        entry.pages = e.pages;
-      } else {
-        entry.error = 'failed';
-      }
-    }
+    const loaded = await loadCvFile(file, deps.extractDocument);
+    if (state.cvFile !== entry) return;
+    state.cvFile = loaded;
     refreshInput();
   }
 
@@ -330,16 +333,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
 
   // --- Validation and launch ---
   function resolveCv(): { doc: ExtractedDoc } | { error: Msg & { field?: string } } {
-    const f = state.cvFile;
-    if (f?.status === 'reading') return { error: { key: 'ui.error.cvReading', field: 'cv-file' } };
-    if (f?.status === 'ok' && f.doc?.hasText) return { doc: f.doc };
-    const text = state.cvText.trim();
-    if (text) {
-      const doc = extractFromText(text);
-      return doc.hasText ? { doc } : { error: { key: 'ui.error.cvTooShort', field: 'cv-text' } };
-    }
-    if (f) return { error: { key: 'ui.error.cvUnreadable', field: 'cv-text' } };
-    return { error: { key: 'ui.error.noCv', field: 'cv-text' } };
+    return resolveCvInput(state.cvFile, state.cvText, { file: 'cv-file', text: 'cv-text' });
   }
 
   function resolveOffer(): { offer: Offer; titleOnly: boolean } | { error: Msg & { field?: string } } {
@@ -466,6 +460,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
       runToken++;
       view?.destroy?.();
       view = undefined;
+      unmountModel();
       shell.remove();
     },
   };

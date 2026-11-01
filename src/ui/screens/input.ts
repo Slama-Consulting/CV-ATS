@@ -1,11 +1,11 @@
 // Input screen: hero, feature tabs, and the analysis form (CV, offer, output
 // language, API key, cost estimate, launch). Field edits update the state and
 // refresh only the derived bits, so typing never loses focus.
-import { MAX_PAGES } from '../../core/extract';
 import { t } from '../../i18n';
 import type { Lang } from '../../types';
-import { h } from '../dom';
+import { field, h } from '../dom';
 import type { AppState, ScreenView, Tab } from '../state';
+import { renderCvPicker } from './cvPicker';
 import { renderKeyPanel, type KeyActions } from './key';
 
 export interface InputActions extends KeyActions {
@@ -18,43 +18,14 @@ export interface InputActions extends KeyActions {
   selectTab(tab: Tab): void;
   /** Fills the model-CV tab panel (registered screen or "coming soon"). */
   mountModel(panel: HTMLElement): void;
+  /** Runs the model screen's cleanup (tab left, screen rebuilt or destroyed). */
+  unmountModel(): void;
   costLine(): string;
 }
 
 export interface InputView extends ScreenView {
   refresh(): void;
   setTab(tab: Tab): void;
-}
-
-function cvStatus(state: AppState): { text: string; tone: '' | 'ok' | 'err' } {
-  const f = state.cvFile;
-  if (!f) return { text: '', tone: '' };
-  if (f.status === 'reading') return { text: t('ui.cv.reading', { name: f.name }), tone: '' };
-  if (f.status === 'error') {
-    if (f.error === 'too_long') return { text: t('ui.cv.tooLong', { pages: f.pages ?? '?', max: MAX_PAGES }), tone: 'err' };
-    if (f.error === 'unsupported') return { text: t('ui.cv.unsupported'), tone: 'err' };
-    return { text: t('ui.cv.failed'), tone: 'err' };
-  }
-  if (f.doc && !f.doc.hasText) {
-    return { text: t(state.key.trim() ? 'ui.cv.scannedKey' : 'ui.cv.scanned'), tone: 'err' };
-  }
-  return { text: t('ui.cv.loaded', { name: f.name, pages: f.doc?.pages ?? 1 }), tone: 'ok' };
-}
-
-function field(
-  id: string,
-  label: string,
-  control: HTMLElement,
-  hint?: string,
-): HTMLElement {
-  if (hint) control.setAttribute('aria-describedby', `${id}-hint`);
-  return h(
-    'div',
-    { class: 'field-group' },
-    h('label', { for: id, class: 'label' }, label),
-    control,
-    hint ? h('p', { id: `${id}-hint`, class: 'hint' }, hint) : null,
-  );
 }
 
 export function renderInput(state: AppState, actions: InputActions): InputView {
@@ -111,52 +82,13 @@ export function renderInput(state: AppState, actions: InputActions): InputView {
   });
 
   // --- CV ---
-  const fileInput = h('input', {
-    id: 'cv-file',
-    type: 'file',
-    class: 'visually-hidden',
-    accept: '.pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    'aria-describedby': 'cv-drop-hint cv-status',
-    onchange: () => {
-      const f = fileInput.files?.[0];
-      if (f) actions.pickFile(f);
-      fileInput.value = '';
-    },
-  });
-  const drop = h(
-    'label',
-    { for: 'cv-file', class: 'dropzone' },
-    h('span', { class: 'dropzone__icon', 'aria-hidden': 'true' }),
-    h('span', { class: 'dropzone__title' }, t('ui.cv.drop')),
-    h('span', { id: 'cv-drop-hint', class: 'dropzone__hint' }, t('ui.cv.dropHint')),
-    h('span', { class: 'btn btn--ghost dropzone__btn', 'aria-hidden': 'true' }, t('ui.cv.choose')),
-  );
-  drop.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    drop.classList.add('is-over');
-  });
-  drop.addEventListener('dragleave', () => drop.classList.remove('is-over'));
-  drop.addEventListener('drop', (e) => {
-    e.preventDefault();
-    drop.classList.remove('is-over');
-    const f = e.dataTransfer?.files?.[0];
-    if (f) actions.pickFile(f);
-  });
-  const cvStatusEl = h('p', { id: 'cv-status', class: 'file-status', 'aria-live': 'polite' });
-  const removeBtn = h(
-    'button',
-    { id: 'cv-remove', type: 'button', class: 'btn btn--link', onclick: () => actions.removeFile() },
-    t('ui.cv.remove'),
-  );
-  const cvText = h('textarea', {
-    id: 'cv-text',
-    class: 'field field--area',
-    rows: 6,
-    value: state.cvText,
-    oninput: () => {
-      state.cvText = cvText.value;
-      actions.edited();
-    },
+  const picker = renderCvPicker({
+    prefix: 'cv',
+    host: state,
+    hasKey: () => state.key.trim() !== '',
+    pickFile: (f) => actions.pickFile(f),
+    removeFile: () => actions.removeFile(),
+    edited: () => actions.edited(),
   });
 
   // --- Offer ---
@@ -201,11 +133,7 @@ export function renderInput(state: AppState, actions: InputActions): InputView {
       'fieldset',
       { class: 'form-step' },
       h('legend', { class: 'form-step__title' }, h('span', { class: 'step-num', 'aria-hidden': 'true' }, '1'), t('ui.cv.legend')),
-      fileInput,
-      drop,
-      h('div', { class: 'file-row' }, cvStatusEl, removeBtn),
-      h('p', { class: 'divider' }, h('span', {}, t('ui.cv.or'))),
-      field('cv-text', t('ui.cv.paste'), cvText, t('ui.cv.pasteHint')),
+      ...picker.nodes,
     ),
     h(
       'fieldset',
@@ -247,13 +175,15 @@ export function renderInput(state: AppState, actions: InputActions): InputView {
     panelAnalyze.hidden = !a;
     panelModel.hidden = a;
     if (!a && !panelModel.hasChildNodes()) actions.mountModel(panelModel);
+    if (a && panelModel.hasChildNodes()) {
+      // Leaving the tab: the model screen releases its listeners; its state lives on.
+      actions.unmountModel();
+      panelModel.replaceChildren();
+    }
   }
 
   function refresh(): void {
-    const s = cvStatus(state);
-    cvStatusEl.textContent = s.text;
-    cvStatusEl.className = `file-status${s.tone ? ` file-status--${s.tone}` : ''}`;
-    removeBtn.hidden = !state.cvFile || state.cvFile.status === 'reading';
+    picker.refresh();
     outLang.value = state.outLang;
     cost.textContent = actions.costLine();
     const err = state.formError;
@@ -264,5 +194,5 @@ export function renderInput(state: AppState, actions: InputActions): InputView {
 
   setTab(state.tab);
   refresh();
-  return { el, heading, refresh, setTab };
+  return { el, heading, refresh, setTab, destroy: () => actions.unmountModel() };
 }

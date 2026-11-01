@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FONT_STACKS } from '../../src/ui/modelStyle';
 import { exportPdf, PRINT_ROOT_ID } from '../../src/ui/pdfExport';
 
 afterEach(() => {
@@ -51,5 +52,52 @@ describe('exportPdf', () => {
     exportPdf('<p>x</p>');
     expect(open).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
+  });
+
+  it('carries sanitized model style variables onto the print view', () => {
+    let style = '';
+    let columns: string | undefined;
+    let cls = '';
+    vi.spyOn(window, 'print').mockImplementation(() => {
+      const root = document.getElementById(PRINT_ROOT_ID)!;
+      style = root.getAttribute('style') ?? '';
+      columns = root.dataset.columns;
+      cls = root.className;
+    });
+    exportPdf('<p>x</p>', { '--cv-accent': '#123456', '--cv-heading-font': FONT_STACKS.serif, '--cv-columns': '2' });
+    expect(style).toContain('--cv-accent: #123456');
+    expect(style).toContain('--cv-heading-font');
+    expect(columns).toBe('2');
+    expect(cls).toContain('cv-model');
+  });
+
+  it('drops hostile style keys and values', () => {
+    let style = '';
+    let columns: string | undefined;
+    vi.spyOn(window, 'print').mockImplementation(() => {
+      const root = document.getElementById(PRINT_ROOT_ID)!;
+      style = root.getAttribute('style') ?? '';
+      columns = root.dataset.columns;
+    });
+    exportPdf('<p>x</p>', {
+      '--cv-accent': '#123456',
+      background: 'url(https://evil.example/x.png)',
+      '--cv-heading-font': "x; } body { display: none } .a { font-family: 'y",
+      '--cv-rule': 'red;background:url(x)',
+      '--cv-columns': '3',
+      '--other': '#123456',
+    });
+    expect(style).toBe('--cv-accent: #123456;');
+    expect(columns).toBeUndefined();
+  });
+
+  it('keeps the plain print view when no style is given', () => {
+    let root: HTMLElement | null = null;
+    vi.spyOn(window, 'print').mockImplementation(() => {
+      root = document.getElementById(PRINT_ROOT_ID);
+    });
+    exportPdf('<p>x</p>');
+    expect(root!.hasAttribute('style')).toBe(false);
+    expect(root!.className).toBe('print-sheet');
   });
 });

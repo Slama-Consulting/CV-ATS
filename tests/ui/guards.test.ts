@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const UI = resolve(__dirname, '../../src/ui');
+const I18N = resolve(__dirname, '../../src/i18n');
 
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((n) => {
@@ -35,6 +36,24 @@ describe('src/ui static guards', () => {
   it('never promises compatibility or ranking', () => {
     for (const f of sources.filter((p) => p.endsWith('.ts'))) {
       expect(readFileSync(f, 'utf8'), f).not.toMatch(/100\s?%|top\s?3/i);
+    }
+  });
+
+  it('i18n strings never promise compatibility or ranking either', () => {
+    const dicts = files(I18N).filter((p) => p.endsWith('.ts'));
+    expect(dicts.length).toBeGreaterThanOrEqual(2);
+    for (const f of dicts) {
+      expect(readFileSync(f, 'utf8'), f).not.toMatch(/100\s?%|top\s?3/i);
+    }
+  });
+
+  it('CSS generated text (content:) never promises either', () => {
+    const css = files(resolve(__dirname, '../../src')).filter((p) => p.endsWith('.css'));
+    expect(css.length).toBeGreaterThan(0);
+    for (const f of css) {
+      for (const m of readFileSync(f, 'utf8').matchAll(/content\s*:\s*([^;}]*)/g)) {
+        expect(m[1], f).not.toMatch(/100\s?%|top\s?3/i);
+      }
     }
   });
 

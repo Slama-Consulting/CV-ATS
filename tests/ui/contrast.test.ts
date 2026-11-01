@@ -54,6 +54,8 @@ const PAIRS: [string, string, string][] = [
   ['ui-chip-ink', 'ui-chip-bg', 'missing keyword chips'],
   ['ui-mark-ink', 'ui-mark-bg', 'placeholders in the preview'],
   ['ui-ink', 'ui-hero', 'hero text'],
+  ['ui-ink', 'ui-accent-soft', 'selected model card'],
+  ['ui-muted', 'ui-accent-soft', 'selected model card description'],
 ];
 
 describe('UI colour contrast (WCAG AA, 4.5:1)', () => {

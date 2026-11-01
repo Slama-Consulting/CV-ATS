@@ -8,7 +8,37 @@ import { setLang } from '../i18n';
 import type { PipelineEvent, PipelineInput, Question } from '../pipeline/pipeline';
 import { demoEvents } from '../scene/demo';
 import { AiError, type Finding } from '../types';
-import { createApp } from './app';
+import { createApp, registerModelCvScreen } from './app';
+import { mountModelCv } from './screens/modelcv';
+
+// Fake replies for the model-CV tab (no network): a two-column style for an
+// uploaded model, and a restructured CV with one placeholder.
+const MODEL_STYLE_JSON = JSON.stringify({
+  columns: 2,
+  palette: ['#7a1f3d', '#d9a5b5', '#f8eef1'],
+  fonts: { heading: 'display', body: 'sans' },
+  sectionOrder: ['Profil', 'Compétences', 'Expérience', 'Formation'],
+  tone: 'dynamique',
+  maxWords: 400,
+});
+const MODEL_CV = `# Jane Doe
+Développeuse Python · jane@example.com · 06 12 34 56 78
+
+## Profil
+Développeuse back-end orientée qualité, à l'aise avec les API et les tests automatisés.
+
+## Compétences
+- Python, SQL, Docker
+- Tests automatisés
+
+## Expérience
+### Développeuse Python, Acme (2019 - 2023)
+- Responsable de divers projets : [À COMPLÉTER : résultat chiffré]
+- Conception et maintenance des API internes
+
+## Formation
+- Master informatique
+`;
 
 const CV = `# Jane Doe
 Développeuse Python · jane@example.com · Lyon
@@ -47,8 +77,15 @@ export function startAppDemo(root: HTMLElement = document.getElementById('app')!
   const stepMs = Number(params.get('step') ?? 400);
   const writerFails = params.get('writer') === 'fail';
 
+  const modelMs = Number(params.get('modelMs') ?? 1500);
   const client: AiClient = {
-    complete: async () => '',
+    complete: async (o) => {
+      const vision = Array.isArray(o.user);
+      const reshape = typeof o.user === 'string' && o.user.includes('<model_style>');
+      if (!vision && !reshape) return '';
+      await new Promise<void>((r) => setTimeout(r, modelMs));
+      return vision ? MODEL_STYLE_JSON : MODEL_CV;
+    },
     probe: async () => {},
     estimateCostEur: (chars, out) => ((chars / 3.5) * 1 + out * 5) / 1e6 * 0.92,
   };
@@ -84,20 +121,25 @@ export function startAppDemo(root: HTMLElement = document.getElementById('app')!
     }
   };
 
+  registerModelCvScreen(mountModelCv);
   createApp(root, {
     createClient: () => client,
     runPipeline: pipeline as never,
   });
-
+  const set = (id: string, v: string) => {
+    const el = document.getElementById(id) as HTMLTextAreaElement | HTMLInputElement | null;
+    if (!el) return;
+    el.value = v;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  };
   if (params.get('prefill') === '1') {
-    const set = (id: string, v: string) => {
-      const el = document.getElementById(id) as HTMLTextAreaElement | HTMLInputElement | null;
-      if (!el) return;
-      el.value = v;
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-    };
     set('cv-text', SAMPLE_CV);
     set('offer-text', SAMPLE_OFFER);
-    if (params.get('key') === '1') set('api-key', 'demo-key-not-real');
+  }
+  // The key is set before the model tab mounts: that screen reads it at mount.
+  if (params.get('key') === '1') set('api-key', 'demo-key-not-real');
+  if (params.get('tab') === 'model') {
+    document.getElementById('tab-model')?.click();
+    if (params.get('prefill') === '1') set('mcv-text', SAMPLE_CV);
   }
 }

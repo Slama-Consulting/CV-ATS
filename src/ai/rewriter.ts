@@ -10,7 +10,7 @@ const MAX_ANSWERS_CHARS = 6000;
 const MAX_FINDINGS_CHARS = 6000;
 const MAX_LISTED_INVENTIONS = 30;
 
-function offerText(offer: Offer): string {
+export function offerText(offer: Offer): string {
   return capAtLine(`${offer.title ? `${offer.title}\n` : ''}${offer.text}`, MAX_OFFER_CHARS);
 }
 

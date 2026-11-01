@@ -10,7 +10,7 @@ export const MODEL = 'claude-haiku-4-5';
 const USD_IN_PER_MTOK = 1;
 const USD_OUT_PER_MTOK = 5;
 const EUR_PER_USD = 0.92;
-const CHARS_PER_TOKEN = 3.5;
+export const CHARS_PER_TOKEN = 3.5;
 
 export interface CompleteOpts {
   system: string;

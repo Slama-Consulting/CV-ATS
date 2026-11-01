@@ -4,6 +4,7 @@ import {
   ExtractError,
   extractDocument,
   extractFromText,
+  renderPages,
 } from '../../src/core/extract';
 import { textPdf, positionedPdf, scannedPdf, docxBytes, KNOWN_PHRASE } from '../fixtures/build';
 
@@ -35,6 +36,16 @@ describe('extract', () => {
   it('limits scanned images to MAX_PAGES', async () => {
     const doc = await extractDocument(pdfFile(await scannedPdf(MAX_PAGES)), stub);
     expect(doc.images).toHaveLength(MAX_PAGES);
+  });
+
+  it('renderPages renders the first pages even when the PDF has text', async () => {
+    const images = await renderPages(pdfFile(await textPdf(3)), { max: 2 }, stub);
+    expect(images).toEqual(['data:image/jpeg;base64,STUB', 'data:image/jpeg;base64,STUB']);
+  });
+
+  it('renderPages stops at the page count and ignores the 10-page limit', async () => {
+    expect(await renderPages(pdfFile(await scannedPdf(1)), { max: 2 }, stub)).toHaveLength(1);
+    expect(await renderPages(pdfFile(await textPdf(11)), { max: 2 }, stub)).toHaveLength(2);
   });
 
   it('extracts text from a DOCX', async () => {
