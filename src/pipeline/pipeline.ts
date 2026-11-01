@@ -94,19 +94,19 @@ function localChecks(doc: ExtractedDoc, offer: Offer, uiLang: Lang): Local {
       severity: issue.severity,
     });
     lines.push(
-      issue.line
-        ? tFor(uiLang, 'pipeline.atsQuoted')
-            .replace('{message}', message)
-            .replace('{line}', issue.line)
-        : message,
+      issue.line ? tFor(uiLang, 'pipeline.atsQuoted', { message, line: issue.line }) : message,
     );
   }
   for (const label of kw.missingLabels) {
-    const problem = tFor(uiLang, 'pipeline.missingKeyword').replace('{label}', label);
+    const problem = tFor(uiLang, 'pipeline.missingKeyword', { label });
     findings.push({ quote: '', problem, flaggedBy: ['keywords'], severity: KEYWORD_SEVERITY });
     lines.push(problem);
   }
   return { atsScore: ats.scoreOutOf30, kwScore: kw.scoreOutOf30, findings, lines };
+}
+
+function findingLine(f: Finding, uiLang: Lang): string {
+  return f.quote ? tFor(uiLang, 'pipeline.findingQuoted', { quote: f.quote, problem: f.problem }) : f.problem;
 }
 
 function scoreFrom(local: Local, okResults: RoomResult[]): ScoreResult {
@@ -172,7 +172,7 @@ export async function runPipeline(
         const settled = await running[room];
         if (settled.ok) {
           for (const f of settled.result.findings) {
-            send({ type: 'room_progress', room, line: f.quote ? `« ${f.quote} » : ${f.problem}` : f.problem });
+            send({ type: 'room_progress', room, line: findingLine(f, uiLang) });
           }
           await minWait;
           okResults.push(settled.result);
@@ -185,7 +185,7 @@ export async function runPipeline(
         const merged = mergeAll(okResults, local.findings);
         before0.score = scoreFrom(local, okResults);
         for (const f of merged.slice(0, MAX_PROGRESS_FINDINGS)) {
-          send({ type: 'room_progress', room, line: f.quote ? `« ${f.quote} » : ${f.problem}` : f.problem });
+          send({ type: 'room_progress', room, line: findingLine(f, uiLang) });
         }
         await minWait;
         send({ type: 'room_done', room, result: { room, verdict: 'scored', findings: merged } });
@@ -210,7 +210,13 @@ export async function runPipeline(
             }
           }
           const rewritten = await rewriteCv(client, cv, offer, merged, answers, outLang, questions);
-          const after = await scoreRewritten(client, rewritten, offer, uiLang, before);
+          let after: ScoreResult;
+          try {
+            after = await scoreRewritten(client, rewritten, offer, uiLang, before);
+          } catch {
+            // Scoring must never throw away a good rewrite.
+            after = localOnlyScore(rewritten, offer, uiLang, before);
+          }
           await minWait;
           send({ type: 'room_done', room, result: { room, verdict: 'rewritten', findings: [] } });
           send({ type: 'finished', score: after, before, cv: rewritten });
@@ -227,6 +233,15 @@ export async function runPipeline(
     send({ type: 'room_error', room: 'writer', error });
     const partial = computeScore(0, 0);
     send({ type: 'finished', score: before0.score ?? partial, before: before0.score ?? partial, cv: '' });
+  }
+}
+
+/** Fallback when re-scoring fails: local checks only (partial), else `before`'s local parts. */
+function localOnlyScore(rewritten: string, offer: Offer, uiLang: Lang, before: ScoreResult): ScoreResult {
+  try {
+    return scoreFrom(localChecks(extractFromText(rewritten), offer, uiLang), []);
+  } catch {
+    return computeScore(before.parts.ats, before.parts.keywords);
   }
 }
 

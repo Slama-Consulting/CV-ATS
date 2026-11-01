@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ROOM_ORDER, runPipeline, type PipelineEvent } from '../../src/pipeline/pipeline';
 import type { AiClient, CompleteOpts } from '../../src/ai/client';
 import { AiError, type ExtractedDoc, type Offer } from '../../src/types';
+import { tFor } from '../../src/i18n';
 
 const cv: ExtractedDoc = {
   text: [
@@ -312,5 +313,171 @@ describe('ats room progress', () => {
     );
     const lines = events.filter((e) => e.type === 'room_progress').map((e) => (e as { line: string }).line);
     expect(lines).toContain('missing keyword: Kubernetes');
+  });
+});
+
+describe('progress line interpolation', () => {
+  const DOLLAR = "gagné 50 $$ & $' bonus";
+  const dollarCv: ExtractedDoc = { ...cv, text: `${cv.text}\n${DOLLAR}` };
+
+  function quoting(quote: string) {
+    const client: AiClient = {
+      async complete(c) {
+        if (c.schemaName === 'room_review') {
+          return JSON.stringify({ verdict: 'MAYBE', findings: [{ quote, problem: 'pb $& fin', severity: 4 }] });
+        }
+        if (c.schemaName === 'writer_questions') return JSON.stringify({ questions: [] });
+        return '## Profil\nJean Dupont';
+      },
+      async probe() {},
+      estimateCostEur: () => 0,
+    };
+    return client;
+  }
+
+  async function lines(uiLang: 'fr' | 'en') {
+    const events: PipelineEvent[] = [];
+    await runPipeline(
+      { cv: dollarCv, offer, client: quoting(DOLLAR), outLang: 'fr', uiLang, minRoomMs: 0, sleep: instantSleep().sleep },
+      (e) => events.push(e),
+      async () => ({}),
+    );
+    return events.filter((e) => e.type === 'room_progress').map((e) => (e as { line: string }).line);
+  }
+
+  it("keeps $$, $& and $' literally in quoted lines (no String.replace patterns)", async () => {
+    const all = await lines('fr');
+    expect(all).toContain(`« ${DOLLAR} » : pb $& fin`);
+  });
+
+  it('quotes AI and report lines in the UI language', async () => {
+    const all = await lines('en');
+    expect(all).toContain(`"${DOLLAR}": pb $& fin`);
+    expect(all.some((l) => l.includes('«'))).toBe(false);
+  });
+
+  it('tFor fills variables in one pass with literal values', () => {
+    expect(tFor('fr', 'pipeline.atsQuoted', { message: '{line} $&', line: "$' x" })).toBe("{line} $& (« $' x »)");
+    expect(tFor('en', 'pipeline.missingKeyword', { label: '$$' })).toBe('missing keyword: $$');
+  });
+});
+
+describe('room ordering with controllable promises', () => {
+  type Ctl = { resolve: (v: string) => void; reject: (e: unknown) => void };
+
+  function gated() {
+    const gates: Record<string, Ctl> = {};
+    const started: Record<string, Promise<void>> = {};
+    const marks: Record<string, () => void> = {};
+    for (const k of ['recruiter', 'managerCeo', 'colleagueRival']) {
+      started[k] = new Promise<void>((r) => (marks[k] = r));
+    }
+    const client: AiClient = {
+      complete(c) {
+        if (c.schemaName === 'room_review') {
+          const key = c.system.includes('recruteur pressé')
+            ? 'recruiter'
+            : c.system.includes('responsable du recrutement')
+              ? 'managerCeo'
+              : 'colleagueRival';
+          if (gates[key]) return Promise.resolve(REVIEW('HIRE')); // re-score after the rewrite
+          return new Promise<string>((resolve, reject) => {
+            gates[key] = { resolve, reject };
+            marks[key]();
+          });
+        }
+        if (c.schemaName === 'writer_questions') return Promise.resolve(JSON.stringify({ questions: [] }));
+        return Promise.resolve('## Profil\nJean Dupont\nChef de projet chez Acme Industries.');
+      },
+      async probe() {},
+      estimateCostEur: () => 0,
+    };
+    return { client, gates, started };
+  }
+
+  const doneOrErr = (events: PipelineEvent[]) =>
+    events
+      .filter((e) => e.type === 'room_done' || e.type === 'room_error')
+      .map((e) => `${e.type}:${(e as { room: string }).room}`);
+
+  it('a later room finishing first still emits in ROOM_ORDER', async () => {
+    const { client, gates, started } = gated();
+    const events: PipelineEvent[] = [];
+    const p = runPipeline(
+      { cv, offer, client, outLang: 'fr', minRoomMs: 0, sleep: instantSleep().sleep },
+      (e) => events.push(e),
+      async () => ({}),
+    );
+    await Promise.all(Object.values(started));
+    gates.colleagueRival.resolve(REVIEW('HIRE'));
+    await settle();
+    expect(doneOrErr(events)).toEqual(['room_done:ats']);
+    gates.managerCeo.resolve(REVIEW('MAYBE'));
+    await settle();
+    expect(doneOrErr(events)).toEqual(['room_done:ats']);
+    gates.recruiter.resolve(REVIEW('PASS'));
+    await p;
+    expect(doneOrErr(events)).toEqual(ROOM_ORDER.map((r) => `room_done:${r}`));
+  });
+
+  it('an earlier room erroring after later rooms are done keeps the order', async () => {
+    const { client, gates, started } = gated();
+    const events: PipelineEvent[] = [];
+    const p = runPipeline(
+      { cv, offer, client, outLang: 'fr', minRoomMs: 0, sleep: instantSleep().sleep },
+      (e) => events.push(e),
+      async () => ({}),
+    );
+    await Promise.all(Object.values(started));
+    gates.colleagueRival.resolve(REVIEW('HIRE'));
+    gates.managerCeo.resolve(REVIEW('HIRE'));
+    await settle();
+    expect(doneOrErr(events)).toEqual(['room_done:ats']);
+    gates.recruiter.reject(new AiError('rate_limit'));
+    await p;
+    expect(doneOrErr(events)).toEqual([
+      'room_done:ats',
+      'room_error:recruiter',
+      'room_done:managerCeo',
+      'room_done:colleagueRival',
+      'room_done:reportScore',
+      'room_done:writer',
+    ]);
+    expect(events.at(-1)?.type).toBe('finished');
+  });
+});
+
+describe('robustness', () => {
+  it('an emit that throws neither crashes nor hangs the pipeline', async () => {
+    const { client } = fake();
+    let count = 0;
+    await expect(
+      runPipeline(
+        { cv, offer, client, outLang: 'fr', minRoomMs: 0, sleep: instantSleep().sleep },
+        () => {
+          count += 1;
+          throw new Error('listener bug');
+        },
+        async () => ({}),
+      ),
+    ).resolves.toBeUndefined();
+    expect(count).toBeGreaterThan(ROOM_ORDER.length * 2);
+  });
+
+  it('askUser rejecting is treated as skip: rewrite runs with no answers', async () => {
+    const { client, calls } = fake();
+    const events: PipelineEvent[] = [];
+    await runPipeline(
+      { cv, offer, client, outLang: 'fr', minRoomMs: 0, sleep: instantSleep().sleep },
+      (e) => events.push(e),
+      () => Promise.reject(new Error('dialog closed')),
+    );
+    const fin = events.at(-1) as Fin;
+    expect(fin.type).toBe('finished');
+    expect(fin.cv).not.toBe('');
+    expect(events.some((e) => e.type === 'room_error')).toBe(false);
+    const rewrite = calls.find((c) => c.schemaName === undefined && /réécris un CV/.test(c.system));
+    expect(String(rewrite?.user)).toContain('<answers>');
+    expect(String(rewrite?.user)).not.toContain('Réponse :');
   });
 });

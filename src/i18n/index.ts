@@ -20,15 +20,22 @@ export function getLang(): Lang {
   return current;
 }
 
-export function t(key: string, vars?: Record<string, string | number>): string {
-  const template = dictionaries[current][key] ?? key;
+type Vars = Record<string, string | number>;
+
+// One pass with a function replacer: values are inserted literally (no `$&`,
+// `$'`, `$$` patterns) and a value containing "{name}" is never re-expanded.
+function fill(template: string, vars?: Vars): string {
   if (!vars) return template;
   return template.replace(/\{(\w+)\}/g, (m, name: string) =>
-    name in vars ? String(vars[name]) : m,
+    Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : m,
   );
 }
 
+export function t(key: string, vars?: Vars): string {
+  return fill(dictionaries[current][key] ?? key, vars);
+}
+
 // Lookup in a given language without touching the current UI language.
-export function tFor(lang: Lang, key: string): string {
-  return dictionaries[lang][key] ?? key;
+export function tFor(lang: Lang, key: string, vars?: Vars): string {
+  return fill(dictionaries[lang][key] ?? key, vars);
 }

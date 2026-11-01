@@ -34,6 +34,7 @@ export const fr: Record<string, string> = {
   // --- Pipeline (lignes de progression réelles) ---
   'pipeline.missingKeyword': 'mot-clé manquant : {label}',
   'pipeline.atsQuoted': '{message} (« {line} »)',
+  'pipeline.findingQuoted': '« {quote} » : {problem}',
 
   // --- Rédacteur ---
   'writer.placeholder': 'À COMPLÉTER : valeur à confirmer',
