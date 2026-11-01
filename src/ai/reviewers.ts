@@ -103,6 +103,15 @@ function isGrounded(quote: string, haystack: string): boolean {
   return haystack.includes(q);
 }
 
+/**
+ * fenceUntrusted showed the model "‹"/"›" in place of "<"/">", so its quotes carry
+ * them; map back to the CV's own characters (unless the CV really has ‹ ›).
+ */
+function unfence(quote: string, haystack: string): string {
+  if (!/[‹›]/.test(quote) || haystack.includes(norm(quote))) return quote;
+  return quote.replace(/‹/g, '<').replace(/›/g, '>');
+}
+
 export async function runRoom(
   client: AiClient,
   room: ReviewRoom,
@@ -127,6 +136,7 @@ export async function runRoom(
   const haystack = norm(fullCv);
   const flaggedBy = PERSONAS[room].map((k) => tFor(lang, k));
   const findings: Finding[] = parsed.findings
+    .map((f) => ({ ...f, quote: unfence(f.quote, haystack) }))
     .filter((f) => isGrounded(f.quote, haystack))
     .map((f) => ({
       quote: f.quote.trim(),

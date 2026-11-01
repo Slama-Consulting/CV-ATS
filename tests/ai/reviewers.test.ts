@@ -197,3 +197,20 @@ describe('reviewersScoreOutOf40', () => {
     expect(s).toBeLessThanOrEqual(40);
   });
 });
+
+describe('grounding of quotes that contained angle brackets', () => {
+  it('maps ‹ › back to < > before grounding, so the finding survives', async () => {
+    const angled: ExtractedDoc = { text: 'Jean Dupont\nAPI temps réel, latence < 2s et débit > 1k rps.', pages: 1, hasText: true };
+    const { client, calls } = fake(
+      JSON.stringify({
+        verdict: 'MAYBE',
+        findings: [{ quote: 'latence ‹ 2s et débit › 1k rps', problem: 'Contexte ?', severity: 3 }],
+      }),
+    );
+    const r = await runRoom(client, 'managerCeo', angled, offer, 'fr');
+    expect(String(calls[0].user)).toContain('latence ‹ 2s');
+    expect(r.droppedCount).toBe(0);
+    expect(r.findings).toHaveLength(1);
+    expect(r.findings[0].quote).toBe('latence < 2s et débit > 1k rps');
+  });
+});
