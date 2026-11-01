@@ -4,8 +4,11 @@ import {
   ExtractError,
   extractDocument,
   extractFromText,
+  MAX_RENDER_EDGE,
+  pageScale,
   renderPages,
 } from '../../src/core/extract';
+import { PDFDocument } from 'pdf-lib';
 import { textPdf, positionedPdf, scannedPdf, docxBytes, KNOWN_PHRASE } from '../fixtures/build';
 
 const file = (data: Uint8Array, name: string, type: string) =>
@@ -46,6 +49,29 @@ describe('extract', () => {
   it('renderPages stops at the page count and ignores the 10-page limit', async () => {
     expect(await renderPages(pdfFile(await scannedPdf(1)), { max: 2 }, stub)).toHaveLength(1);
     expect(await renderPages(pdfFile(await textPdf(11)), { max: 2 }, stub)).toHaveLength(2);
+  });
+
+  it('pageScale keeps 1.5 for an A4 page and clamps a poster-size page to 1568 px', () => {
+    const page = (w: number, hgt: number) => ({ getViewport: ({ scale }: { scale: number }) => ({ width: w * scale, height: hgt * scale }) });
+    expect(pageScale(page(595, 842))).toBe(1.5);
+    const s = pageScale(page(5000, 7000));
+    expect(MAX_RENDER_EDGE).toBe(1568);
+    expect(7000 * s).toBeLessThanOrEqual(1568);
+    expect(7000 * s).toBeGreaterThan(1560);
+  });
+
+  it('renderPages hands the renderer a clamped scale for a poster-size PDF', async () => {
+    const pdf = await PDFDocument.create();
+    pdf.addPage([5000, 7000]);
+    const scales: number[] = [];
+    await renderPages(pdfFile(await pdf.save()), { max: 2 }, {
+      renderPage: async (_p, scale) => {
+        scales.push(scale);
+        return 'data:image/jpeg;base64,STUB';
+      },
+    });
+    expect(scales).toHaveLength(1);
+    expect(7000 * scales[0]).toBeLessThanOrEqual(1568);
   });
 
   it('extracts text from a DOCX', async () => {

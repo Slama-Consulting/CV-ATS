@@ -15,8 +15,21 @@ export class ExtractError extends Error {
   }
 }
 
-/** Renders one pdf.js page to a data URL. Injectable so tests need no canvas. */
-export type PageRenderer = (page: unknown) => Promise<string>;
+/** Renders one pdf.js page to a data URL at `scale`. Injectable so tests need no canvas. */
+export type PageRenderer = (page: unknown, scale: number) => Promise<string>;
+
+/** Longest rendered edge in pixels: a poster-size PDF page must not become a huge canvas. */
+export const MAX_RENDER_EDGE = 1568;
+
+type ViewportPage = { getViewport(o: { scale: number }): { width: number; height: number } };
+
+/** RENDER_SCALE, reduced so that the page's long edge stays <= MAX_RENDER_EDGE pixels. */
+export function pageScale(page: unknown): number {
+  const v = (page as ViewportPage).getViewport({ scale: 1 });
+  const edge = Math.max(v.width, v.height);
+  if (!(edge > 0)) return RENDER_SCALE;
+  return Math.min(RENDER_SCALE, MAX_RENDER_EDGE / edge);
+}
 
 export interface ExtractDeps {
   renderPage?: PageRenderer;
@@ -31,12 +44,12 @@ export function extractFromText(text: string): ExtractedDoc {
   return build(text, 1);
 }
 
-const browserRenderer: PageRenderer = async (page) => {
+const browserRenderer: PageRenderer = async (page, scale) => {
   const p = page as {
     getViewport(o: { scale: number }): { width: number; height: number };
     render(o: { canvasContext: CanvasRenderingContext2D; viewport: unknown; canvas: HTMLCanvasElement }): { promise: Promise<void> };
   };
-  const viewport = p.getViewport({ scale: RENDER_SCALE });
+  const viewport = p.getViewport({ scale });
   const canvas = document.createElement('canvas');
   canvas.width = Math.ceil(viewport.width);
   canvas.height = Math.ceil(viewport.height);
@@ -119,7 +132,8 @@ async function extractPdf(file: File, deps: ExtractDeps): Promise<ExtractedDoc> 
       const render = deps.renderPage ?? browserRenderer;
       doc.images = [];
       for (let i = 1; i <= Math.min(pages, MAX_PAGES); i++) {
-        doc.images.push(await render(await pdf.getPage(i)));
+        const page = await pdf.getPage(i);
+        doc.images.push(await render(page, pageScale(page)));
       }
     }
     return doc;
@@ -142,7 +156,8 @@ export async function renderPages(file: File, opts: { max: number }, deps: Extra
     const render = deps.renderPage ?? browserRenderer;
     const images: string[] = [];
     for (let i = 1; i <= Math.min(pdf.numPages, Math.max(0, opts.max)); i++) {
-      images.push(await render(await pdf.getPage(i)));
+      const page = await pdf.getPage(i);
+      images.push(await render(page, pageScale(page)));
     }
     return images;
   } finally {

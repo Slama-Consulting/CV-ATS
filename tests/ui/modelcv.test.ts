@@ -2,11 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AiClient } from '../../src/ai/client';
 import { BUILTIN_MODELS } from '../../src/ai/builtinModels';
-import type { ModelStyle } from '../../src/ai/modelCv';
+import { estimateModelCostEur, type ModelStyle } from '../../src/ai/modelCv';
 import { ModelFileError } from '../../src/core/modelFile';
 import { setLang } from '../../src/i18n';
 import { AiError, type ExtractedDoc, type Lang } from '../../src/types';
 import type { AppContext } from '../../src/ui/app';
+import { formatEur } from '../../src/ui/cvInput';
 import { mountModelCv, type ModelCvDeps } from '../../src/ui/screens/modelcv';
 
 const CV_TEXT = 'Jane Doe\njane@example.com\nCompétences\nPython, SQL\nExpérience\nDéveloppeuse Python chez Acme 2019 - 2023';
@@ -372,5 +373,102 @@ describe('model CV honesty', () => {
       h.root.remove();
       current = undefined;
     }
+  });
+});
+
+describe('model CV confirmation is bound to the sent payload', () => {
+  it('editing the CV while confirming closes the box and sends nothing', async () => {
+    const client = fakeClient();
+    const h = mount(client);
+    type($(h.root, '#mcv-text'), CV_TEXT);
+    run(h);
+    expect($(h.root, '#mcv-confirm').hidden).toBe(false);
+    type($(h.root, '#mcv-text'), `${CV_TEXT}\nNouvelle ligne`);
+    expect($(h.root, '#mcv-confirm').hidden).toBe(true);
+    expect($(h.root, '#mcv-progress').textContent).toMatch(/rien n’a été envoyé/);
+    $<HTMLButtonElement>(h.root, '#mcv-send').click();
+    await flush();
+    expect(h.deps.restructureCv).not.toHaveBeenCalled();
+    expect(client.complete).not.toHaveBeenCalled();
+    expect($<HTMLButtonElement>(h.root, '#mcv-run').disabled).toBe(false);
+  });
+
+  it('switching the model while confirming closes the box and sends nothing', async () => {
+    const h = mount(fakeClient());
+    type($(h.root, '#mcv-text'), CV_TEXT);
+    await uploadModel(h);
+    run(h);
+    choose(h.root, BUILTIN_MODELS[1].id);
+    expect($(h.root, '#mcv-confirm').hidden).toBe(true);
+    $<HTMLButtonElement>(h.root, '#mcv-send').click();
+    await flush();
+    expect(h.deps.analyzeModel).not.toHaveBeenCalled();
+    expect(h.deps.restructureCv).not.toHaveBeenCalled();
+  });
+
+  it('picking another model file or CV file, or changing offer or language, also closes it', async () => {
+    const h = mount(fakeClient());
+    type($(h.root, '#mcv-text'), CV_TEXT);
+    await uploadModel(h);
+    for (const change of [
+      () => uploadModel(h, 'other.png'),
+      async () => type($(h.root, '#mcv-offer'), 'Développeur'),
+      async () => {
+        const sel = $<HTMLSelectElement>(h.root, '#mcv-out-lang');
+        sel.value = 'en';
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      },
+      async () => {
+        const input = $<HTMLInputElement>(h.root, '#mcv-file');
+        Object.defineProperty(input, 'files', { value: [new File(['%PDF'], 'cv.pdf')], configurable: true });
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        await flush();
+      },
+    ]) {
+      run(h);
+      expect($(h.root, '#mcv-confirm').hidden).toBe(false);
+      await change();
+      expect($(h.root, '#mcv-confirm').hidden).toBe(true);
+    }
+    expect(h.deps.analyzeModel).not.toHaveBeenCalled();
+  });
+
+  it('sends exactly the payload the displayed estimate was computed from', async () => {
+    const client = fakeClient();
+    const h = mount(client);
+    type($(h.root, '#mcv-text'), CV_TEXT);
+    type($(h.root, '#mcv-offer'), 'Développeur Python');
+    await uploadModel(h);
+    run(h);
+    const shown = $(h.root, '#mcv-confirm-text').textContent!;
+    $<HTMLButtonElement>(h.root, '#mcv-send').click();
+    await flush();
+    const images = h.deps.analyzeModel.mock.calls[0][1] as string[];
+    const [, cv, , offer] = h.deps.restructureCv.mock.calls[0];
+    const expected = formatEur(
+      estimateModelCostEur(client, { cvChars: (cv as string).length, offerChars: (offer as { text: string }).text.length, images: images.length }),
+      'fr',
+    );
+    expect(shown).toContain(expected);
+    expect(shown).toContain(`${images.length} image`);
+    expect(cv).toBe(CV_TEXT);
+  });
+
+  it('never sends an upload that is still being read', async () => {
+    let release!: (v: string[]) => void;
+    const h = mount(fakeClient(), {
+      ctx: { loadModelFile: vi.fn(() => new Promise<string[]>((r) => (release = r))) },
+    });
+    type($(h.root, '#mcv-text'), CV_TEXT);
+    choose(h.root, 'upload');
+    const input = $<HTMLInputElement>(h.root, '#mcv-model-file');
+    Object.defineProperty(input, 'files', { value: [new File(['x'], 'm.png')], configurable: true });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    run(h);
+    expect($(h.root, '#mcv-error').textContent).toMatch(/encore en lecture/);
+    expect($(h.root, '#mcv-confirm').hidden).toBe(true);
+    release(['data:image/jpeg;base64,P1']);
+    await flush();
+    expect(h.deps.analyzeModel).not.toHaveBeenCalled();
   });
 });

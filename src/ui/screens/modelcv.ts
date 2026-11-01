@@ -132,6 +132,7 @@ export function mountModelCv(root: HTMLElement, ctx: AppContext, deps?: Partial<
         if (!input.checked) return;
         state.choice = id;
         state.error = undefined;
+        invalidateConfirm();
         refresh();
       },
     });
@@ -187,6 +188,8 @@ export function mountModelCv(root: HTMLElement, ctx: AppContext, deps?: Partial<
       class: 'field field--select',
       onchange: () => {
         state.outLang = outLang.value as Lang;
+        invalidateConfirm();
+        refresh();
       },
     },
     h('option', { value: 'fr' }, t('ui.lang.fr')),
@@ -199,6 +202,7 @@ export function mountModelCv(root: HTMLElement, ctx: AppContext, deps?: Partial<
     value: state.offerText,
     oninput: () => {
       state.offerText = offer.value;
+      invalidateConfirm();
       refresh();
     },
   });
@@ -265,8 +269,39 @@ export function mountModelCv(root: HTMLElement, ctx: AppContext, deps?: Partial<
   root.replaceChildren(h('div', { class: 'model-screen' }, form, resultHost));
 
   // --- Behaviour ---
+  /**
+   * What the confirm box shows and what Send sends are ONE frozen object: the
+   * payload and the estimate computed from it. Any input change while the box
+   * is open closes it (announced in the status region), so the user can never
+   * authorise one payload and send another.
+   */
+  interface Pending {
+    cvText: string;
+    choice: string;
+    images: string[];
+    offer?: Offer;
+    lang: Lang;
+    cost: string;
+    fingerprint: string;
+  }
+  let pending: Pending | undefined;
+  let notice: Msg | undefined;
+
+  function fingerprint(cvText: string): string {
+    const imgs = state.choice === UPLOAD ? (state.upload?.images ?? []) : [];
+    return JSON.stringify([cvText, state.choice, imgs, state.offerText.trim(), outLangOf()]);
+  }
+
+  function invalidateConfirm(): void {
+    if (state.phase !== 'confirm') return;
+    state.phase = 'idle';
+    pending = undefined;
+    notice = { key: 'ui.model.confirm.reset' };
+  }
+
   function edited(): void {
     if (state.error) state.error = undefined;
+    invalidateConfirm();
     refresh();
   }
 
@@ -274,6 +309,7 @@ export function mountModelCv(root: HTMLElement, ctx: AppContext, deps?: Partial<
     const entry: CvFileState = { name: file.name, status: 'reading' };
     state.cvFile = entry;
     state.error = undefined;
+    invalidateConfirm();
     refresh();
     const loaded = await loadCvFile(file, (f) => ctx.extractDocument(f));
     if (state.cvFile !== entry) return;
@@ -285,6 +321,7 @@ export function mountModelCv(root: HTMLElement, ctx: AppContext, deps?: Partial<
     const entry: UploadState = { name: file.name, status: 'reading' };
     state.upload = entry;
     state.error = undefined;
+    invalidateConfirm();
     refresh();
     let next: UploadState;
     try {
@@ -303,15 +340,19 @@ export function mountModelCv(root: HTMLElement, ctx: AppContext, deps?: Partial<
     return state.upload?.images?.length ?? MAX_MODEL_PAGES;
   }
 
-  function estimate(): string | undefined {
+  function costOf(cvText: string, offerText: string, images: number): string | undefined {
     const client = ctx.getClient();
     if (!client) return undefined;
     const eur = estimateModelCostEur(client, {
-      cvChars: Math.min(currentCvText(state.cvFile, state.cvText).length, MAX_CV_CHARS),
-      offerChars: Math.min(state.offerText.trim().length, MAX_OFFER_CHARS),
-      images: imagesToSend(),
+      cvChars: Math.min(cvText.length, MAX_CV_CHARS),
+      offerChars: Math.min(offerText.trim().length, MAX_OFFER_CHARS),
+      images,
     });
     return formatEur(eur, getLang());
+  }
+
+  function estimate(): string | undefined {
+    return costOf(currentCvText(state.cvFile, state.cvText), state.offerText, imagesToSend());
   }
 
   function fail(error: Msg & { field?: string }): void {
@@ -320,17 +361,21 @@ export function mountModelCv(root: HTMLElement, ctx: AppContext, deps?: Partial<
     if (error.field) root.querySelector<HTMLElement>(`#${error.field}`)?.focus();
   }
 
-  let pendingCv = '';
+  /** Model images when the upload is chosen and ready; undefined when it cannot be sent. */
+  function readyImages(): string[] | undefined {
+    if (state.choice !== UPLOAD) return [];
+    const u = state.upload;
+    return u?.status === 'ok' && u.images?.length ? u.images : undefined;
+  }
 
   function submit(): void {
     if (state.phase !== 'idle') return;
+    notice = undefined;
     const cv = resolveCvInput(state.cvFile, state.cvText, IDS);
     if ('error' in cv) return fail(cv.error);
     if (state.choice === UPLOAD) {
       if (state.upload?.status === 'reading') return fail({ key: 'ui.model.error.modelReading', field: 'mcv-model-file' });
-      if (state.upload?.status !== 'ok' || !state.upload.images?.length) {
-        return fail({ key: 'ui.model.error.noModel', field: 'mcv-model-file' });
-      }
+      if (!readyImages()) return fail({ key: 'ui.model.error.noModel', field: 'mcv-model-file' });
     }
     state.error = undefined;
     const client = ctx.getClient();
@@ -342,7 +387,16 @@ export function mountModelCv(root: HTMLElement, ctx: AppContext, deps?: Partial<
       focusResult();
       return;
     }
-    pendingCv = cv.doc.text;
+    const images = readyImages() ?? [];
+    pending = {
+      cvText: cv.doc.text,
+      choice: state.choice,
+      images,
+      offer: offerOf(),
+      lang: outLangOf(),
+      cost: costOf(cv.doc.text, state.offerText, images.length) ?? '',
+      fingerprint: fingerprint(cv.doc.text),
+    };
     state.phase = 'confirm';
     refresh();
     sendBtn.focus();
@@ -350,7 +404,7 @@ export function mountModelCv(root: HTMLElement, ctx: AppContext, deps?: Partial<
 
   function cancel(): void {
     state.phase = 'idle';
-    pendingCv = '';
+    pending = undefined;
     refresh();
     runBtn.focus();
   }
@@ -363,39 +417,45 @@ export function mountModelCv(root: HTMLElement, ctx: AppContext, deps?: Partial<
 
   async function send(): Promise<void> {
     const client = ctx.getClient();
-    if (state.phase !== 'confirm' || !client) return;
+    const p = pending;
+    if (state.phase !== 'confirm' || !client || !p) return;
+    // The live inputs must still be exactly what was estimated and confirmed.
+    const cv = resolveCvInput(state.cvFile, state.cvText, IDS);
+    const live = 'doc' in cv ? fingerprint(cv.doc.text) : '';
+    const imagesOk = p.choice !== UPLOAD || (p.images.length > 0 && p.images === readyImages());
+    if (live !== p.fingerprint || !imagesOk) {
+      invalidateConfirm();
+      refresh();
+      return;
+    }
+    pending = undefined;
     const token = ++state.token;
-    const cvText = pendingCv;
-    const choice = state.choice;
-    const images = state.upload?.images ?? [];
-    const offerVal = offerOf();
-    const lang = outLangOf();
     const uiLang = ctx.getUiLang();
     state.phase = 'running';
     state.error = undefined;
-    const live = () => token === state.token;
+    const isLive = () => token === state.token;
     const notify = () => state.listener?.();
     try {
       let style: ModelStyle;
-      if (choice === UPLOAD) {
+      if (p.choice === UPLOAD) {
         state.step = 'analyzing';
         notify();
-        style = await d.analyzeModel(client, images, uiLang);
-        if (!live()) return;
+        style = await d.analyzeModel(client, p.images, uiLang);
+        if (!isLive()) return;
       } else {
-        style = (builtin(choice) ?? BUILTIN_MODELS[0]).style;
+        style = (builtin(p.choice) ?? BUILTIN_MODELS[0]).style;
       }
       state.step = 'writing';
       notify();
-      const markdown = await d.restructureCv(client, cvText, style, offerVal, lang);
-      if (!live()) return;
+      const markdown = await d.restructureCv(client, p.cvText, style, p.offer, p.lang);
+      if (!isLive()) return;
       state.result = { style, markdown, local: false };
       state.phase = 'idle';
       state.step = undefined;
       notify();
       if (state.listener) focusResult();
     } catch (e) {
-      if (!live()) return;
+      if (!isLive()) return;
       // Only the error kind is shown: server messages may echo request details.
       const kind = e instanceof AiError ? e.kind : 'bad_response';
       state.phase = 'idle';
@@ -526,16 +586,21 @@ export function mountModelCv(root: HTMLElement, ctx: AppContext, deps?: Partial<
     runBtn.textContent = t(hasKey ? 'ui.model.run.ai' : 'ui.model.run.local');
     runBtn.disabled = state.phase !== 'idle';
     confirmBox.hidden = state.phase !== 'confirm';
-    if (eur) {
+    if (pending) {
+      const n = pending.images.length;
       confirmText.textContent = [
-        t('ui.model.confirm.text', { cost: eur }),
+        t('ui.model.confirm.text', { cost: pending.cost }),
         n ? t('ui.model.confirm.image', { n }) : '',
       ]
         .filter(Boolean)
         .join(' ');
     }
     progress.textContent =
-      state.phase === 'running' && state.step ? t(state.step === 'analyzing' ? 'ui.model.progress.analyzing' : 'ui.model.progress.writing') : '';
+      state.phase === 'running' && state.step
+        ? t(state.step === 'analyzing' ? 'ui.model.progress.analyzing' : 'ui.model.progress.writing')
+        : notice && state.phase === 'idle'
+          ? t(notice.key, notice.vars)
+          : '';
     if (state.result !== shown) renderResult();
   }
 

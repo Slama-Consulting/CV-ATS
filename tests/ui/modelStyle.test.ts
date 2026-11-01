@@ -79,6 +79,18 @@ describe('sanitizeStyleVars', () => {
     expect(out).toEqual({ '--cv-accent': '#123456', '--cv-heading-font': FONT_STACKS.display });
   });
 
+  it('rejects a colour with a trailing newline', () => {
+    expect(sanitizeStyleVars({ '--cv-accent': '#aabbcc\n', '--cv-rule': '#aabbcc\n;x:y' })).toEqual({});
+  });
+
+  it('maps the display heading font to the exact local stack, with no url() or @import', () => {
+    const v = styleVars({ ...STYLE, fonts: { heading: 'display', body: 'serif' } });
+    expect(v['--cv-heading-font']).toBe(FONT_STACKS.display);
+    expect(v['--cv-heading-font']).toBe("'Arial Black', 'Segoe UI Black', Impact, sans-serif");
+    expect(v['--cv-body-font']).toBe(FONT_STACKS.serif);
+    for (const val of Object.values(v)) expect(val).not.toMatch(/url\(|@import|;|\{|\}/i);
+  });
+
   it('ignores non-objects and non-string values', () => {
     expect(sanitizeStyleVars(null)).toEqual({});
     expect(sanitizeStyleVars({ '--cv-accent': 12 } as unknown as Record<string, string>)).toEqual({});

@@ -9,6 +9,7 @@ import {
   estimateModelCostEur,
   parseModelStyle,
   restructureCv,
+  safePalette,
   type ModelStyle,
 } from '../../src/ai/modelCv';
 import { en } from '../../src/i18n/en';
@@ -87,6 +88,12 @@ describe('parseModelStyle (hand-written validator)', () => {
       palette: ['red', '#12345', '#ABCDEF', '#fff;} body{display:none', '#000000', 'url(x)', '#ffffff'],
     });
     expect(s.palette).toEqual(['#abcdef', '#000000', '#ffffff']);
+  });
+
+  it('rejects a hex colour with a trailing newline or space', () => {
+    const s = parseModelStyle({ ...GOOD, palette: ['#aabbcc\n', ' #aabbcc', '#112233', '#445566', '#778899'] });
+    expect(s.palette).toEqual(['#112233', '#445566', '#778899']);
+    expect(safePalette(['#aabbcc\n', '#aabbcc\n', '#aabbcc\n'])).toEqual(DEFAULT_PALETTE);
   });
 
   it('falls back to the default palette when fewer than 3 colours survive', () => {

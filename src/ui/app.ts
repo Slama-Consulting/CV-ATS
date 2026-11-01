@@ -4,7 +4,6 @@
 import { createClient, type AiClient } from '../ai/client';
 import { MAX_CV_CHARS, MAX_OFFER_CHARS } from '../ai/untrusted';
 import { extractDocument } from '../core/extract';
-import { browserDownscale, loadModelFile } from '../core/modelFile';
 import { compareKeywords } from '../core/keywords';
 import { detectLangConfident } from '../core/lang';
 import { getLang, setLang, t } from '../i18n';
@@ -81,7 +80,8 @@ function defaultDeps(): AppDeps {
     runPipeline,
     extractDocument: (f) => extractDocument(f),
     mountScene: (root) => mountScene(root),
-    loadModelFile: (f) => loadModelFile(f, { downscale: browserDownscale }),
+    // Loaded with the model screen's chunk, not the main bundle.
+    loadModelFile: (f) => import('../core/modelFile').then((m) => m.loadModelFile(f, { downscale: m.browserDownscale })),
     exportPdf,
     confirm: (m) => window.confirm(m),
     storage: () => window.localStorage,
