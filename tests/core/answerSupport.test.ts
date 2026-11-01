@@ -46,3 +46,19 @@ describe('negation-aware answer support', () => {
     expect(r.missingLabels).not.toContain('Power BI');
   });
 });
+
+describe('a trailing bare negation withdraws the preceding skill mention', () => {
+  for (const answer of ['Kubernetes, non', 'Kubernetes? Non.', 'Kubernetes, no', 'Do I know Kubernetes? No.', 'I lack Kubernetes', 'Kubernetes: unfamiliar']) {
+    it(`"${answer}" does not support Kubernetes`, () => {
+      expect(unsupported(answer)).toEqual(['Kubernetes', 'Power BI']);
+    });
+  }
+
+  it('affirmative echo forms keep working', () => {
+    expect(answerSupportText({ q1: 'Terraform oui, Kubernetes non' })).toMatch(/terraform/i);
+    expect(answerSupportText({ q1: 'Terraform oui, Kubernetes non' })).not.toMatch(/kubernetes/i);
+    expect(unsupported('Kubernetes : oui, Power BI : non')).toEqual(['Power BI']);
+    expect(unsupported("Oui, j'ai utilisé Kubernetes pendant 2 ans")).toEqual(['Power BI']);
+    expect(unsupported('Non, mais Kubernetes me plaît')).toEqual(['Kubernetes', 'Power BI']);
+  });
+});

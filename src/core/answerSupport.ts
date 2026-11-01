@@ -7,14 +7,16 @@
 // contrast connectors mais / but / however / sauf / except. A clause containing a
 // FR/EN negation contributes nothing. A clause that is ONLY a negation ("Non", "No")
 // also silences the clauses after it, until one says "oui" / "yes" ("Non, mais
-// Kubernetes me plaît" stays unsupported). Over-blocking is the safe side.
+// Kubernetes me plaît" stays unsupported), and withdraws the clause just before it
+// in the same answer, unless that clause says "oui" / "yes" ("Kubernetes? Non." or
+// "Kubernetes, no" support nothing). Over-blocking is the safe side. Heuristic.
 
 const SPLIT = /[.;,!?\n\r]+|(?=\b(?:mais|but|however|sauf|except)\b)/i;
 
 // Accents kept: \b is ASCII-only, so words are matched with explicit letter guards.
 const W = (alts: string) => new RegExp(`(?<![\\p{L}\\d])(?:${alts})(?![\\p{L}\\d])`, 'iu');
 const NEGATION = [
-  W('non|pas|jamais|aucun|aucune|aucuns|aucunes|ni|ne|rien|sans|no|not|never|none|nothing|neither|nor|without|nope'),
+  W('non|pas|jamais|aucun|aucune|aucuns|aucunes|ni|ne|rien|sans|no|not|never|none|nothing|neither|nor|without|nope|lack|lacks|lacking|lacked|unfamiliar|inexperienced'),
   /(?<![\p{L}])n['’]\s*(?=\p{L})/iu, // n'ai, n’est
   /n['’]t(?![\p{L}])/iu, // don't, haven't, didn't
 ];
@@ -30,14 +32,23 @@ export function answerSupportText(answers: Record<string, string>): string {
   const out: string[] = [];
   for (const answer of Object.values(answers)) {
     let silenced = false;
+    /** The previous clause of this answer, if it was kept as support. */
+    let previous: { text: string; at: number } | undefined;
     for (const clause of answer.split(SPLIT)) {
       if (!clause || !clause.trim()) continue;
       if (BARE_NEGATION.test(clause)) {
+        // "Kubernetes? Non." — the "Non" answers the mention just before it.
+        if (previous && !AFFIRMATION.test(previous.text)) out.splice(previous.at, 1);
+        previous = undefined;
         silenced = true;
         continue;
       }
       if (AFFIRMATION.test(clause)) silenced = false;
-      if (silenced || negated(clause)) continue;
+      if (silenced || negated(clause)) {
+        previous = undefined;
+        continue;
+      }
+      previous = { text: clause, at: out.length };
       out.push(clause.trim());
     }
   }
