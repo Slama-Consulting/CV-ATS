@@ -156,8 +156,31 @@ describe('lazy SDK import', () => {
     const client = createClient('k', importer);
     expect(await kindOf(client.probe())).toBe('network');
     await expect(client.probe()).resolves.toBeUndefined();
-    // A new client (e.g. after re-typing the key) also gets a fresh attempt.
+    // A new client (e.g. after re-typing the key) reuses the successful load: no third import.
     await expect(createClient('k2', importer).probe()).resolves.toBeUndefined();
+    expect(importer).toHaveBeenCalledTimes(2);
+  });
+
+  it('concurrent calls share one in-flight import, fail together, then both succeed on retry', async () => {
+    okFetch();
+    let n = 0;
+    let fail!: (e: unknown) => void;
+    const importer = vi.fn(() => {
+      n += 1;
+      if (n === 1) return new Promise<never>((_, reject) => (fail = reject));
+      return import('@anthropic-ai/sdk').then((m) => m.default);
+    });
+    const client = createClient('k', importer);
+    const a = kindOf(client.probe());
+    const b = kindOf(client.complete({ system: 's', user: 'u', maxTokens: 5 }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(importer).toHaveBeenCalledTimes(1);
+    fail(new TypeError('offline'));
+    expect(await a).toBe('network');
+    expect(await b).toBe('network');
+    const [c, d] = await Promise.all([client.probe(), client.complete({ system: 's', user: 'u', maxTokens: 5 })]);
+    expect(c).toBeUndefined();
+    expect(d).toBe('ok');
     expect(importer).toHaveBeenCalledTimes(2);
   });
 });

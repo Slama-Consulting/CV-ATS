@@ -178,10 +178,15 @@ interface Concept {
   lexicon: boolean;
   /**
    * An ambiguous lexicon form in its common-word use ("j'ai", "excel dans", "un
-   * tableau"): never ranked as an offer keyword, but its key still counts on the
-   * CV side, so a CV writing "excel" matches an offer asking for "Excel".
+   * tableau"): never ranked as an offer keyword. On the CV side a capitalised-only
+   * form still counts (a CV writing "excel" matches an offer asking for "Excel").
    */
   weak?: boolean;
+  /**
+   * The form failed its exact-case rule ("ai" in "j'ai", "sas", "bi"): it is an
+   * ordinary word, so it counts on neither side.
+   */
+  wrongCase?: boolean;
   /** first token of the concept */
   tok: Tok;
 }
@@ -270,6 +275,7 @@ function concepts(text: string): Concept[] {
         label: surface,
         lexicon,
         weak: lexicon && !usedAsSkill(hit, toks[i], surface),
+        wrongCase: lexicon && hit.exact !== undefined && surface !== hit.exact,
         tok: toks[i],
       });
       i += hit.tokens.length;
@@ -341,7 +347,11 @@ export function compareKeywords(
 } {
   const offerText = [offer.title ?? '', offer.text].join(' ');
   const ranked = rank(offerText, offer.lang);
-  const cvSet = new Set(concepts(cvText).map((c) => c.key));
+  const cvSet = new Set(
+    concepts(cvText)
+      .filter((c) => !c.wrongCase)
+      .map((c) => c.key),
+  );
   const m = ranked.filter((r) => cvSet.has(r.key));
   const x = ranked.filter((r) => !cvSet.has(r.key));
   const words = offerText.split(/\s+/).filter(Boolean).length;

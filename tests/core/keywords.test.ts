@@ -308,3 +308,30 @@ describe('ambiguous lexicon forms (case and context rules)', () => {
     expect(extractKeywords('debugging profiling Python', 'en').slice(0, 2)).toEqual(['debugging', 'profiling']);
   });
 });
+
+describe('exact-case rule on the CV side', () => {
+  const ia = offer(`Compétences : IA, Python. ${longPad}`, 'fr');
+  const iaLabel = (r: ReturnType<typeof compareKeywords>, list: 'matchedLabels' | 'missingLabels') => r[list].includes('IA');
+
+  it('a CV with "j\'ai" / "ai-je" does not have the IA skill', () => {
+    const r = compareKeywords(ia, "J'ai piloté Python. Ai-je dit j’ai livré ? ai-je");
+    expect(iaLabel(r, 'missingLabels')).toBe(true);
+    expect(iaLabel(r, 'matchedLabels')).toBe(false);
+  });
+
+  it('a CV with "IA générative" or "AI" has it', () => {
+    expect(iaLabel(compareKeywords(ia, 'Projets en IA générative.'), 'matchedLabels')).toBe(true);
+    expect(iaLabel(compareKeywords(ia, 'Built AI products.'), 'matchedLabels')).toBe(true);
+  });
+
+  it('capitalised-only forms stay lenient: a lowercase "excel" CV matches "Excel"', () => {
+    const r = compareKeywords(offer(`Outils : Excel. ${longPad}`, 'fr'), 'je maîtrise excel');
+    expect(r.matchedLabels).toContain('Excel');
+  });
+
+  it('"sas" as an ordinary word does not match SAS; "SAS" does', () => {
+    const sas = offer(`Outils : SAS, Python. ${longPad}`, 'fr');
+    expect(compareKeywords(sas, "Passage par le sas d'entrée.").missingLabels).toContain('SAS');
+    expect(compareKeywords(sas, 'Analyses sous SAS.').matchedLabels).toContain('SAS');
+  });
+});
