@@ -280,4 +280,13 @@ export const fr: Record<string, string> = {
   'search.decision.consider': "À considérer",
   'search.decision.research': "À étudier",
   'search.decision.pass': "Passer",
+  'search.report.ruleScore': "Score des règles : {score}/5 ({decision})",
+  'search.report.notResearched': "non évalué : aucune recherche",
+  'search.report.section.A': "Résumé du rôle",
+  'search.report.section.B': "Correspondance avec votre CV",
+  'search.report.section.C': "Niveau et stratégie",
+  'search.report.section.D': "Tarif et demande",
+  'search.report.section.E': "Plan de personnalisation",
+  'search.report.section.F': "Plan d'entretien",
+  'search.report.section.G': "Légitimité de l'annonce",
 };

@@ -280,4 +280,13 @@ export const en: Record<string, string> = {
   'search.decision.consider': "Consider",
   'search.decision.research': "Look into",
   'search.decision.pass': "Pass",
+  'search.report.ruleScore': "Rule score: {score}/5 ({decision})",
+  'search.report.notResearched': "not evaluated: no research",
+  'search.report.section.A': "Role summary",
+  'search.report.section.B': "Match with your resume",
+  'search.report.section.C': "Level and strategy",
+  'search.report.section.D': "Rate and demand",
+  'search.report.section.E': "Customization plan",
+  'search.report.section.F': "Interview plan",
+  'search.report.section.G': "Posting legitimacy",
 };
