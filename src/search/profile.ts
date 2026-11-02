@@ -14,7 +14,7 @@ type Store = () => Storage | undefined;
 
 export function defaultProfile(): SearchProfile {
   return {
-    titles: ['Android Developer', 'Tech Lead Android', 'Android Automotive'],
+    titles: ['Développeur Android', 'Tech Lead Android', 'Android Automotive'],
     contract: 'freelance',
     minDailyRate: 400,
     remoteScale: { full: 5, occasional: 4.5, days1to2: 4, partialUnknown: 3.5, days3: 3, days4plus: 1 },

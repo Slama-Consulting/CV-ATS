@@ -274,7 +274,7 @@ describe('screen 2: titles and settings', () => {
   it('titles are the profile titles ∪ local suggestions, all preselected', async () => {
     const h = mount();
     await toTitles(h);
-    expect(titleTexts(h)).toEqual(['Android Developer', 'Tech Lead Android', 'Android Automotive', 'Python Developer', 'DevOps Engineer']);
+    expect(titleTexts(h)).toEqual(['Développeur Android', 'Tech Lead Android', 'Android Automotive', 'Développeur Python', 'Ingénieur DevOps']);
     expect(checkedTitles(h)).toEqual(titleTexts(h));
   });
 
@@ -322,7 +322,7 @@ describe('screen 2: titles and settings', () => {
     expect(titleTexts(h).at(-1)).toBe('Kotlin Lead');
     expect(checkedTitles(h)).toContain('Kotlin Lead');
     expect($<HTMLInputElement>(h.root, '#jobs-title-new').value).toBe('');
-    add('android developer');
+    add('développeur android');
     expect($(h.root, '#jobs-titles-msg').textContent).toBe('Cet intitulé est déjà dans la liste.');
     expect(titleTexts(h)).toHaveLength(6);
     add('   ');
@@ -508,14 +508,14 @@ describe('screen 2: titles and settings', () => {
     h.app.destroy();
     h.root.remove();
 
-    let reply: () => Promise<string> = async () => '{"titles":["Kotlin Lead","python developer"]}';
+    let reply: () => Promise<string> = async () => '{"titles":["Kotlin Lead","développeur python"]}';
     const k = mount({ client: fakeClient(() => reply()) });
     await toTitles(k, 'sk-test');
     $<HTMLButtonElement>(k.root, '#jobs-refine').click();
     await flush();
     expect(titleTexts(k).at(-1)).toBe('Kotlin Lead');
     expect(checkedTitles(k)).toContain('Kotlin Lead');
-    expect(titleTexts(k).filter((t) => t.toLowerCase() === 'python developer')).toHaveLength(1);
+    expect(titleTexts(k).filter((t) => t.toLowerCase() === 'développeur python')).toHaveLength(1);
     reply = async () => {
       throw new Error('network');
     };
@@ -1028,22 +1028,22 @@ describe('fix round 1', () => {
   it('titles: a changed CV proposes titles from the new CV at the next Continuer; an unchanged CV keeps the choices', async () => {
     const h = mount();
     await toTitles(h);
-    expect(titleTexts(h)).toEqual(['Android Developer', 'Tech Lead Android', 'Android Automotive', ...suggestTitles(CV_TEXT, 'fr')]);
+    expect(titleTexts(h)).toEqual(['Développeur Android', 'Tech Lead Android', 'Android Automotive', ...suggestTitles(CV_TEXT, 'fr')]);
     check(titleBoxes(h)[0]!, false);
     $<HTMLButtonElement>(h.root, '#jobs-back').click();
     $<HTMLButtonElement>(h.root, '#jobs-continue').click();
     await flush();
-    expect(checkedTitles(h)).not.toContain('Android Developer'); // same CV: the choice is kept
+    expect(checkedTitles(h)).not.toContain('Développeur Android'); // same CV: the choice is kept
     $<HTMLButtonElement>(h.root, '#jobs-back').click();
     const javaCv = 'John Roe\nExpérience\nDéveloppeur Java chez Acme 2015 - 2024\nCompétences : Java, Spring.';
-    expect(suggestTitles(javaCv, 'fr')).toContain('Java Developer');
+    expect(suggestTitles(javaCv, 'fr')).toContain('Développeur Java');
     type($(h.root, '#jcv-text'), javaCv);
     $<HTMLButtonElement>(h.root, '#jobs-continue').click();
     await flush();
-    const expected = ['Android Developer', 'Tech Lead Android', 'Android Automotive', ...suggestTitles(javaCv, 'fr').filter((x) => !['Android Developer', 'Tech Lead Android', 'Android Automotive'].includes(x))];
+    const expected = ['Développeur Android', 'Tech Lead Android', 'Android Automotive', ...suggestTitles(javaCv, 'fr').filter((x) => !['Développeur Android', 'Tech Lead Android', 'Android Automotive'].includes(x))];
     expect(titleTexts(h)).toEqual(expected);
     expect(checkedTitles(h)).toEqual(expected);
-    expect(titleTexts(h)).not.toContain('Python Developer');
+    expect(titleTexts(h)).not.toContain('Développeur Python');
   });
 
   it('stale state: after a FAILED search, History → Back goes to screen 2, never to the previous search offers', async () => {

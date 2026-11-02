@@ -21,7 +21,7 @@ function fakeClient(reply: string | Error) {
 
 describe('suggestTitles (local)', () => {
   it('maps the Android CV to the three expected titles, in order', () => {
-    expect(suggestTitles(WALID_CV, 'fr')).toEqual(['Android Developer', 'Tech Lead Android', 'Android Automotive']);
+    expect(suggestTitles(WALID_CV, 'fr')).toEqual(['Développeur Android', 'Tech Lead Android', 'Android Automotive']);
   });
 
   it('adds Tech Lead Android only when the CV says référent or lead', () => {
@@ -35,12 +35,12 @@ describe('suggestTitles (local)', () => {
 
   it('pads a single match to two titles with a generic one, per language', () => {
     expect(suggestTitles('Python', 'en')).toEqual(['Python Developer', 'Software Engineer']);
-    expect(suggestTitles('Python', 'fr')).toEqual(['Python Developer', 'Ingénieur logiciel']);
+    expect(suggestTitles('Python', 'fr')).toEqual(['Développeur Python', 'Ingénieur logiciel']);
   });
 
   it('pads a lone mobile match with a mobile title, per language', () => {
     expect(suggestTitles('Android', 'en')).toEqual(['Android Developer', 'Mobile Developer']);
-    expect(suggestTitles('Android', 'fr')).toEqual(['Android Developer', 'Développeur mobile']);
+    expect(suggestTitles('Android', 'fr')).toEqual(['Développeur Android', 'Développeur mobile']);
   });
 
   it.each([
