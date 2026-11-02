@@ -85,7 +85,7 @@ npm run build                                       # type-check + dist/
 npm --prefix engine install                         # une fois
 npx --prefix engine playwright install chromium     # une fois
 npm run build
-npm run engine                                      # ouvrir l'adresse affichée, avec son jeton
+npm run engine                                      # ouvrir l'adresse affichée (le jeton n'est plus affiché : la page le reçoit)
 
 # Tests du moteur
 cd engine && npx vitest run && cd ..

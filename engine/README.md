@@ -21,6 +21,8 @@ npx --prefix engine playwright install chromium   # une seule fois : télécharg
 npm run engine                     # à la racine : démarre le moteur
 ```
 
+Pour seulement lancer le moteur (sans ses tests), `npm --prefix engine install --omit=dev` suffit : `tsx` et `playwright` sont des dépendances d'exécution. Toutes les versions sont fixées exactement (`package.json` et `package-lock.json`).
+
 Sans `dist/`, le moteur s'arrête avec un message qui demande de lancer `npm run build` d'abord.
 
 Le moteur écoute sur `http://127.0.0.1:8787`. Si le port est pris, il s'arrête avec un message qui le dit.
@@ -45,7 +47,7 @@ Une seule source : Free-Work (`kind: 'engine'` dans le catalogue). Les autres si
 
 À chaque démarrage, le moteur tire un jeton aléatoire (`crypto.randomBytes(24)`, 48 caractères hexadécimaux). Il est :
 
-- affiché **une seule fois**, sur la ligne de démarrage de `main` ;
+- **jamais affiché** : la ligne de démarrage ne donne que l'adresse (`Moteur prêt : http://127.0.0.1:8787/ …`) ;
 - injecté dans la page servie : `<meta name="engine-token" content="…">`. Le site le lit et l'envoie dans l'en-tête `X-Engine-Token`.
 
 Ouvrez le site **par le moteur** (`http://127.0.0.1:8787/`), pas depuis un autre serveur. Le jeton change à chaque démarrage.

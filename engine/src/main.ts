@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from './server';
 import { ENGINE_SOURCES, runSource } from './sources';
+import { startupLine } from './startupLine';
 
 const engineDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = path.resolve(engineDir, '..', 'dist');
@@ -20,8 +21,8 @@ async function main(): Promise<void> {
     sources: ENGINE_SOURCES.map((s) => ({ ...s })),
     runSource,
   });
-  // The only line the engine prints at startup; the token is shown once, here.
-  console.log(`Moteur prêt : ${server.url}/  (jeton de cette session : ${server.token}). Ouvrez le site par cette adresse. Ctrl+C pour arrêter.`);
+  // The only line the engine prints at startup: the address, never the session token.
+  console.log(startupLine(server.url));
 
   let stopping = false;
   const stop = (): void => {
