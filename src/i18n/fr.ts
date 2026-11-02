@@ -284,7 +284,7 @@ export const fr: Record<string, string> = {
   'ui.jobs.dossiers.inputsHint': 'Vos intentions et votre motivation pour cette mission, pas une expérience passée : la lettre ne présente comme fait que ce que dit votre CV.',
   'ui.jobs.dossiers.queued': 'En attente : deux dossiers au plus sont préparés en même temps.',
   'ui.jobs.dossiers.pending': 'Préparation du CV adapté et de la lettre…',
-  'ui.jobs.dossiers.ready': 'Dossier prêt',
+  'ui.jobs.dossiers.ready': 'Votre CV adapté et votre lettre',
   'ui.jobs.dossiers.readyStatus': 'Dossier prêt : relisez, corrigez, puis téléchargez.',
   'ui.jobs.dossiers.partial': 'Une partie du dossier n’a pas pu être rédigée.',
   'ui.jobs.dossiers.failed': 'Le dossier n’a pas pu être rédigé.',

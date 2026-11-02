@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Dossiers demo (dev)</title>
+  </head>
+  <body>
+    <!-- DEV ONLY. Screen 6 (one dossier per chosen offer) with fake offers and a fake generator,
+         hostile text included. Query: ?lang=en, &key=0 (no key), &state=inputs|results|error, &tab=letter -->
+    <div id="app"></div>
+    <script type="module">
+      import { startDossiersDemo } from '/src/ui/dossiersDemo.ts';
+      startDossiersDemo();
+    </script>
+  </body>
+</html>

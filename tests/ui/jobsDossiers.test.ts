@@ -424,7 +424,7 @@ describe('preparing', () => {
     await flush();
     expect($(sec, '.dossier__region').getAttribute('aria-busy')).toBeNull();
     expect(document.activeElement).toBe($(sec, '.dossier__ready'));
-    expect($(sec, '.dossier__ready').textContent).toBe('Dossier prêt');
+    expect($(sec, '.dossier__ready').textContent).toBe('Votre CV adapté et votre lettre');
     const cvSrc = $<HTMLTextAreaElement>(sec, 'textarea.dossier__src--cv');
     const letterSrc = $<HTMLTextAreaElement>(sec, 'textarea.dossier__src--letter');
     expect(cvSrc.value).toBe('# Jane Doe\n\n**Kotlin** senior');
