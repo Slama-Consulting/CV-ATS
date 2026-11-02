@@ -24,6 +24,8 @@ export interface SearchSummary {
 
 export interface JobsSearchView extends ScreenView {
   sceneRoot: HTMLElement;
+  /** Where the extension block (open all / read the tabs) is mounted; empty without it. */
+  extRoot: HTMLElement;
   /** Shows the paste panel of one source; null = skipped, or the run was cancelled. */
   askPaste(source: LinkSource | undefined, sourceId: string, titles: string[], signal: AbortSignal): Promise<string | null>;
   /** Settles a pending paste with null and removes its panel. */
@@ -59,6 +61,7 @@ export function renderJobsSearch(onCancel: () => void, hasKey: boolean): JobsSea
   const heading = h('h1', { id: 'jobs-search-heading', class: 'screen__title' });
   const intro = h('p', { class: 'screen__lead' });
   const sceneRoot = h('div', { class: 'scene-host' });
+  const extRoot = h('div', { class: 'ext-host' });
   const panel = h('div', { class: 'run-panel' });
   const cancel = h('button', { id: 'jobs-cancel', type: 'button', class: 'btn btn--ghost run-cancel', onclick: () => onCancel() });
   const el = h(
@@ -66,6 +69,7 @@ export function renderJobsSearch(onCancel: () => void, hasKey: boolean): JobsSea
     { class: 'screen screen--running screen--search', 'aria-labelledby': 'jobs-search-heading' },
     h('div', { class: 'screen__head run-head' }, h('div', {}, heading, intro), cancel),
     sceneRoot,
+    extRoot,
     panel,
   );
 
@@ -185,6 +189,7 @@ export function renderJobsSearch(onCancel: () => void, hasKey: boolean): JobsSea
 
   function showSummary(s: SearchSummary, actions: { offers?: () => void; restart: () => void }): void {
     closePaste();
+    extRoot.replaceChildren();
     cancel.hidden = true;
     const msg = h('p', { id: 'jobs-summary-msg', class: 'run-done__msg' });
     label(msg, () => (s.count > 0 ? t('ui.jobs.summary.done', { n: s.count }) : t('ui.jobs.summary.none')));
@@ -232,6 +237,7 @@ export function renderJobsSearch(onCancel: () => void, hasKey: boolean): JobsSea
 
   function showFailed(restart: () => void): void {
     closePaste();
+    extRoot.replaceChildren();
     cancel.hidden = true;
     const msg = h('p', { id: 'jobs-failed', class: 'form-error' });
     const btn = h('button', { id: 'jobs-restart', type: 'button', class: 'btn btn--ghost', onclick: restart });
@@ -245,6 +251,7 @@ export function renderJobsSearch(onCancel: () => void, hasKey: boolean): JobsSea
     el,
     heading,
     sceneRoot,
+    extRoot,
     askPaste,
     closePaste,
     showSummary,

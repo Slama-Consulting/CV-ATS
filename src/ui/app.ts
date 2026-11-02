@@ -11,6 +11,8 @@ import { getLang, setLang, t } from '../i18n';
 import { runPipeline, type PipelineEvent } from '../pipeline/pipeline';
 import { setSourceLabelResolver, type SearchSceneEvent } from '../scene/searchEvents';
 import { detectEngine, runEngineSearch, type EngineInfo } from '../search/engineClient';
+import { createExtensionClient, type ExtensionClient } from '../search/extensionClient';
+import { ExtensionSession, type ExtSource } from '../search/extensionSession';
 import { buildDossier, estimateDossierCostRangeEur, type Dossier } from '../dossier/dossier';
 import { estimateSearchCostRangeEur, runSearch, type SearchResult } from '../search/orchestrator';
 import { loadProfile, saveProfile, validateProfile } from '../search/profile';
@@ -29,6 +31,7 @@ import { renderHistory } from './screens/history';
 import { renderInput, type InputView } from './screens/input';
 import { dossierComplete, renderJobsDossiers, type DossierPart, type DossierPhase, type JobsDossiersView } from './screens/jobsDossiers';
 import { renderJobsOffers, type JobsOffersView } from './screens/jobsOffers';
+import { mountExtensionHint, mountExtensionPanel, type ExtensionPanel } from './screens/extensionPanel';
 import { renderJobsSearch, sourceHref, type JobsSearchView, type SearchSummary } from './screens/jobsSearch';
 import { MAX_TITLES, jobsCatalogue, renderJobsTitles, type JobsTitlesView } from './screens/jobsTitles';
 import { renderResults } from './screens/results';
@@ -64,6 +67,10 @@ export interface AppDeps {
   detectEngine?(): Promise<EngineInfo | undefined>;
   runEngineSearch?: typeof runEngineSearch;
   mountSearchScene?(root: HTMLElement): SearchSceneLike;
+  /** The browser extension that opens the searches and reads the open tabs (absent = nothing answers). */
+  extension?: ExtensionClient;
+  /** Visible wait before the open tabs are read (seconds). */
+  extensionCountdownSeconds?: number;
   /** The evaluation report of one listing (screen 4, on demand). */
   buildReport?: typeof buildReport;
   /** The tailored CV and the letter of one listing (screen 6, on demand). */
@@ -156,6 +163,8 @@ function defaultDeps(): Required<AppDeps> {
     detectEngine: () => detectEngine(),
     runEngineSearch,
     mountSearchScene: (root) => createSearchScene(root),
+    extension: createExtensionClient(),
+    extensionCountdownSeconds: 10,
     buildReport,
     buildDossier,
     now: () => Date.now(),
@@ -667,6 +676,9 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
   let destroyed = false;
   let refineAbort: AbortController | undefined;
   let searchScene: SearchSceneLike | undefined;
+  /** The extension block of the running search (panel and session), if an extension answered. */
+  let extPanel: ExtensionPanel | undefined;
+  let extSession: ExtensionSession | undefined;
   /** The run that set the source label resolver; only that run (or its screen) clears it. */
   let resolverOwner = 0;
 
@@ -841,6 +853,99 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     };
   }
 
+  function endExtension(): void {
+    extSession?.cancel();
+    extSession = undefined;
+    extPanel?.destroy();
+    extPanel = undefined;
+  }
+
+  /**
+   * The extension block of the search screen, and the paste hook that goes with it.
+   * Sources that the engine does not read get one tab each; the text of a tab, once read, is
+   * handed to the orchestrator in place of a manual paste (same pipeline, same source label).
+   * The manual paste panel stays available for every source the extension gave nothing for.
+   */
+  function startExtension(
+    v: JobsSearchView,
+    catalogue: readonly LinkSource[],
+    chosen: string[],
+    titles: string[],
+    hasKey: boolean,
+    runSignal: AbortSignal,
+    live: () => boolean,
+  ): { askPaste(source: LinkSource | undefined, id: string, titles: string[], signal: AbortSignal): Promise<string | null> } {
+    const engineIds = new Set(state.jobs?.engine?.sources.map((s) => s.id) ?? []);
+    const sources: ExtSource[] = [];
+    for (const id of chosen) {
+      const s = catalogue.find((x) => x.id === id);
+      if (!s || (s.kind === 'engine' && engineIds.has(id)) || sources.some((x) => x.id === id)) continue;
+      const target = sourceHref(s, titles);
+      if (target) sources.push({ id, label: s.label, href: target.href, home: target.home });
+    }
+    const attachers = new Set<(s: ExtensionSession) => void>();
+
+    if (sources.length > 0) {
+      void Promise.resolve()
+        .then(() => deps.extension.ping(runSignal))
+        .catch(() => undefined)
+        .then((info) => {
+          if (!live() || runSignal.aborted) return;
+          if (!info) {
+            extPanel = mountExtensionHint(v.extRoot);
+            return;
+          }
+          const session = new ExtensionSession({
+            client: deps.extension,
+            sources,
+            countdownSeconds: deps.extensionCountdownSeconds,
+            onChange: (snap) => extPanel?.update(snap),
+          });
+          extSession = session;
+          extPanel = mountExtensionPanel(
+            v.extRoot,
+            { hasKey, granted: info.granted },
+            { open: () => void session.openAll(), read: () => void session.readAll(), stop: () => session.stopReading() },
+          );
+          extPanel.update(session.snapshot());
+          for (const attach of attachers) attach(session);
+        });
+    }
+
+    return {
+      askPaste(source, id, titlesForSource, signal) {
+        if (signal.aborted) return Promise.resolve(null);
+        return new Promise<string | null>((resolve) => {
+          const manual = new AbortController();
+          let settled = false;
+          const onAbort = (): void => manual.abort();
+          const finish = (value: string | null): void => {
+            if (settled) return;
+            settled = true;
+            attachers.delete(attach);
+            signal.removeEventListener('abort', onAbort);
+            resolve(value);
+          };
+          const attach = (session: ExtensionSession): void => {
+            void session.waitForText(id, manual.signal).then((text) => {
+              if (settled) return;
+              manual.abort(); // closes the manual panel
+              finish(text);
+            });
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+          attachers.add(attach);
+          if (extSession) attach(extSession);
+          void v.askPaste(source, id, titlesForSource, manual.signal).then((value) => {
+            if (settled) return;
+            extSession?.release(id); // dealt with by hand: the tab is not read for it
+            finish(value);
+          });
+        });
+      },
+    };
+  }
+
   /** "Confirm and start the search": the only way a search starts. */
   function startSearch(): void {
     // A second click (or a click on a detached button) never starts a second search.
@@ -883,6 +988,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     setResolver(token, catalogue);
     v.destroy = () => {
       v.closePaste();
+      endExtension();
       searchScene?.destroy();
       searchScene = undefined;
       clearResolver(token);
@@ -897,8 +1003,9 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     };
     mountFresh();
     focusHeading(v.heading);
-
     const live = () => token === runToken;
+    const ext = startExtension(v, catalogue, profile.sourceIds, profile.titles, client !== undefined, abort.signal, live);
+
     const emit = (e: SearchSceneEvent) => {
       if (live()) searchScene?.handle(e);
     };
@@ -909,7 +1016,8 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
           {
             engine: j.engine ? { sources: j.engine.sources, run: deps.runEngineSearch } : undefined,
             client,
-            askPaste: (id, signal) => (live() ? v.askPaste(catalogue.find((s) => s.id === id), id, profile.titles, signal) : Promise.resolve(null)),
+            askPaste: (id, signal) =>
+              live() ? ext.askPaste(catalogue.find((s) => s.id === id), id, profile.titles, signal) : Promise.resolve(null),
             catalogue,
             minStepMs: MIN_STEP_MS,
             lang: state.outLang,
@@ -923,6 +1031,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
         (result) => {
           if (!live()) return;
           if (runAbort === abort) runAbort = undefined;
+          endExtension();
           j.searchResult = result;
           j.listings = result.listings;
           j.selected = [];
@@ -940,6 +1049,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
           if (!live()) return;
           if (runAbort === abort) runAbort = undefined;
           // No `done` follows a rejection: the floor is reset by hand (fresh, idle scene).
+          endExtension();
           searchScene?.destroy();
           searchScene = undefined;
           mountFresh();
@@ -1193,6 +1303,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     } else if (state.screen === 'searching') {
       // The scene and the pending paste (with what was typed) are kept.
       (view as JobsSearchView).relabel();
+      extPanel?.relabel();
     } else {
       if (!state.outLangTouched) state.outLang = defaultOutLang();
       show(state.screen, false);
