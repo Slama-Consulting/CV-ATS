@@ -11,7 +11,8 @@ import { setSourceLabelResolver } from '../../src/scene/searchEvents';
 import type { SearchResult } from '../../src/search/orchestrator';
 import type { Decision, Listing, ScoredListing } from '../../src/search/types';
 import { AiError, type ExtractedDoc, type Lang } from '../../src/types';
-import { createApp, type AppDeps } from '../../src/ui/app';
+import { createApp, drainQueue, type AppDeps } from '../../src/ui/app';
+import { buildSenderHeader } from '../../src/dossier/letter';
 import { formatEur } from '../../src/ui/cvInput';
 import { renderMarkdown } from '../../src/ui/markdown';
 import { renderJobsDossiers } from '../../src/ui/screens/jobsDossiers';
@@ -489,10 +490,77 @@ describe('preparing', () => {
     expect(sec.querySelector('textarea.dossier__src--cv')).toBeNull();
     expect($<HTMLTextAreaElement>(sec, 'textarea.dossier__src--letter').value).toBe('Ma lettre');
     expect(sec.querySelector('.dossier__error--letter')).toBeNull();
-    expect($(sec, '.dossier__retry').textContent).toBe('Réessayer la partie manquante');
+    expect($(sec, '.dossier__retry').textContent).toBe('Réessayer le CV adapté');
     expect($(sec, '.dossier__retry-note').textContent).toBe(
       'Relance la préparation complète (même coût) : ce qui est déjà rédigé, vos corrections comprises, est conservé.',
     );
+    // The default tab is the first part that exists: the letter here.
+    const tabs = $$<HTMLButtonElement>(sec, '[role="tab"]');
+    expect(tabs.map((b) => b.getAttribute('aria-selected'))).toEqual(['false', 'true']);
+    expect(tabs.map((b) => b.tabIndex)).toEqual([-1, 0]);
+    expect($(sec, '[role="tabpanel"]:not([hidden])').id).toBe(tabs[1]!.getAttribute('aria-controls'));
+  });
+
+  it('an answer with no error and no text becomes an error part, never an empty editor', async () => {
+    const h = mountApp();
+    await toDossiers(h, ['Android Senior']);
+    const sec = sectionOf(h.root, 'a:1');
+    prepareBtn(sec).click();
+    h.calls[0]!.resolve(done('   ', 'Ma lettre'));
+    await flush();
+    expect($(sec, '.dossier__error--cv').textContent).toBe('CV adapté : Réponse inattendue de l’API.');
+    expect(sec.querySelector('textarea.dossier__src--cv')).toBeNull();
+    expect($<HTMLTextAreaElement>(sec, 'textarea.dossier__src--letter').value).toBe('Ma lettre');
+  });
+
+  it('retry in progress: the kept letter stays visible and editable, the status names only the missing part', async () => {
+    const h = mountApp();
+    await toDossiers(h, ['Android Senior']);
+    const sec = sectionOf(h.root, 'a:1');
+    prepareBtn(sec).click();
+    h.calls[0]!.resolve(done('', 'Lettre v1', { cvError: 'overloaded' }));
+    await flush();
+    const letter = $<HTMLTextAreaElement>(sec, 'textarea.dossier__src--letter');
+    type(letter, 'Lettre corrigée');
+    const retry = $<HTMLButtonElement>(sec, '.dossier__retry');
+    retry.focus();
+    retry.click();
+    expect(h.buildDossier).toHaveBeenCalledTimes(2);
+    expect($(sec, '.dossier__status').textContent).toBe('Nouvelle tentative : CV adapté…');
+    expect(document.activeElement).toBe($(sec, '.dossier__status'));
+    expect($(sec, '.dossier__region').getAttribute('aria-busy')).toBe('true');
+    // Same node, same text, still editable; no « Préparer » button and no stale error.
+    expect($<HTMLTextAreaElement>(sec, 'textarea.dossier__src--letter')).toBe(letter);
+    expect(letter.isConnected).toBe(true);
+    expect(sec.querySelector('.dossier__prepare')).toBeNull();
+    expect(sec.querySelector('.dossier__error--cv')).toBeNull();
+    expect(sec.querySelector('.dossier__retry')).toBeNull();
+    // The user keeps editing during the run.
+    letter.focus();
+    type(letter, 'Lettre corrigée pendant la nouvelle tentative');
+    letter.setSelectionRange(6, 6);
+    h.calls[1]!.resolve(done('CV v2', 'Lettre v2 du modèle'));
+    await flush();
+    expect($<HTMLTextAreaElement>(sec, 'textarea.dossier__src--letter')).toBe(letter);
+    expect(letter.value).toBe('Lettre corrigée pendant la nouvelle tentative');
+    expect(document.activeElement).toBe(letter);
+    expect(letter.selectionStart).toBe(6);
+    expect($<HTMLTextAreaElement>(sec, 'textarea.dossier__src--cv').value).toBe('CV v2');
+    expect($(sec, '.dossier__status').textContent).toBe('Dossier prêt : relisez, corrigez, puis téléchargez.');
+  });
+
+  it('retry labels name the part: the letter only, or both', async () => {
+    const h = mountApp();
+    await toDossiers(h, ['Android Senior', 'Kotlin Lead']);
+    prepareBtn(sectionOf(h.root, 'a:1')).click();
+    prepareBtn(sectionOf(h.root, 'b"2')).click();
+    h.calls[0]!.resolve(done('CV', '', { letterError: 'timeout' }));
+    h.calls[1]!.reject(new AiError('network', 'x'));
+    await flush();
+    expect($(sectionOf(h.root, 'a:1'), '.dossier__retry').textContent).toBe('Réessayer la lettre');
+    expect($(sectionOf(h.root, 'b"2'), '.dossier__retry').textContent).toBe('Réessayer le CV et la lettre');
+    $<HTMLButtonElement>(sectionOf(h.root, 'a:1'), '.dossier__retry').click();
+    expect($(sectionOf(h.root, 'a:1'), '.dossier__status').textContent).toBe('Nouvelle tentative : lettre…');
   });
 
   it('letterError only: the CV editor is shown and the letter panel shows its own error', async () => {
@@ -592,6 +660,25 @@ describe('editors', () => {
     await flush();
     return sec;
   }
+
+  it('the word count skips the real sender header, also when the user retypes it without the hard breaks', async () => {
+    const h = mountApp();
+    const header = buildSenderHeader({ name: 'Jane Doe', location: 'Paris 75011', email: 'jane@example.com', phone: '+33 6 12 34 56 78' });
+    expect(header.split('\n')[0]).toBe('Jane Doe  '); // the code-written form (hard breaks)
+    const sec = await ready(h, 'cv', `${header}${words(380)}`);
+    const count = $(sec, '.dossier__words');
+    expect(count.textContent).toBe('380 mots (cible : 350 à 420)');
+    const src = $<HTMLTextAreaElement>(sec, 'textarea.dossier__src--letter');
+    // Edited body, same header.
+    type(src, `${header}${words(360)}\n\nCordialement,`);
+    expect(count.textContent).toBe('361 mots (cible : 350 à 420)');
+    // Header retyped without the trailing spaces: still recognised by its email / phone / postal code.
+    type(src, `Jane Doe\nParis 75011\njane@example.com\n+33 6 12 34 56 78\n\n${words(370)}`);
+    expect(count.textContent).toBe('370 mots (cible : 350 à 420)');
+    // A plain first paragraph is body: counted.
+    type(src, `Madame, Monsieur,\nje candidate.\n\n${words(370)}`);
+    expect(count.textContent).toBe('374 mots (cible : 350 à 420)');
+  });
 
   it('the letter word count against 350-420, amber outside, never blocking', async () => {
     const h = mountApp();
@@ -790,5 +877,27 @@ describe('navigation, cancellation, memory', () => {
       expect(`${k}=${v}`).not.toMatch(/SECRET/);
     }
     expect(window.localStorage.length).toBe(0);
+  });
+});
+
+describe('the queue', () => {
+  it('an entry that can no longer start (key or offer gone) takes no slot: the next ones start at once', () => {
+    const running = new Set<string>();
+    const queue = ['a', 'gone', 'b', 'c'];
+    const start = vi.fn((id: string) => {
+      if (id === 'gone') return false;
+      running.add(id);
+      return true;
+    });
+    drainQueue(queue, () => running.size, 2, start);
+    expect(start.mock.calls.map((c) => c[0])).toEqual(['a', 'gone', 'b']);
+    expect([...running]).toEqual(['a', 'b']);
+    expect(queue).toEqual(['c']);
+    // Every remaining entry refused: the queue drains, nothing stalls.
+    const refuseAll = vi.fn(() => false);
+    const q2 = ['x', 'y', 'z'];
+    drainQueue(q2, () => 0, 2, refuseAll);
+    expect(q2).toEqual([]);
+    expect(refuseAll).toHaveBeenCalledTimes(3);
   });
 });

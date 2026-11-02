@@ -104,7 +104,7 @@ export function startDossiersDemo(): void {
       d.letterError = undefined;
       d.status = 'done';
       view?.refresh(id);
-    }, 1200);
+    }, 4000);
   };
 
   const main = h('main', { id: 'main', class: 'app-main' });

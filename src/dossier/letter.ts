@@ -34,13 +34,37 @@ const FORBIDDEN_OPENERS: Record<Lang, string[]> = {
 
 const HARD_BREAK = / {2}$/;
 
+const HEADER_MAX_LINES = 6;
+const HEADER_MAX_CHARS = 80;
+const POSTAL_CODE = /\b\d{5}\b/;
+
+function isPhone(line: string): boolean {
+  const m = PHONE.exec(line);
+  const digits = m ? m[0].replace(/\D/g, '').length : 0;
+  return digits >= 9 && digits <= 15;
+}
+
+/**
+ * Number of leading lines that form the sender header: a block of at most six short lines before
+ * the first blank line that either carries a sender pattern (email, phone or postal code, what
+ * buildSenderHeader writes) or is made only of hard-break lines (the code-written form). Retyped
+ * without the trailing spaces, the header is still recognised by its patterns. 0 otherwise.
+ */
+function headerLines(lines: string[]): number {
+  let end = 0;
+  while (end < lines.length && lines[end].trim() !== '') end++;
+  if (end === 0 || end === lines.length || end > HEADER_MAX_LINES) return 0;
+  const block = lines.slice(0, end);
+  if (block.some((l) => l.trim().length > HEADER_MAX_CHARS)) return 0;
+  const sender = block.some((l) => EMAIL.test(l) || isPhone(l) || POSTAL_CODE.test(l));
+  return sender || block.every((l) => HARD_BREAK.test(l)) ? end : 0;
+}
+
 function countWords(md: string, skipHeader: boolean): number {
   const lines = md.split(/\r?\n/);
   if (skipHeader) {
-    // The header written by code is the leading block whose lines end with a Markdown hard break.
-    for (let i = 0; i < lines.length && lines[i].trim() !== ''; i++) {
-      if (HARD_BREAK.test(lines[i])) lines[i] = '';
-    }
+    const n = headerLines(lines);
+    for (let i = 0; i < n; i++) lines[i] = '';
   }
   return lines
     .join('\n')
@@ -116,7 +140,8 @@ export function extractHeader(cvText: string): SenderHeader {
   return h;
 }
 
-function headerBlock(h: SenderHeader): string {
+/** The sender header block written by code (name, location, email, phone; hard breaks; blank line after). */
+export function buildSenderHeader(h: SenderHeader): string {
   const lines = [h.name, h.location, h.email, h.phone].filter((v): v is string => !!v);
   return lines.length === 0 ? '' : `${lines.map((v) => `${v}  `).join('\n')}\n\n`;
 }
@@ -295,5 +320,5 @@ export async function writeLetter(
 
   const header = extractHeader(cvText);
   const text = withPlaceholders(body, outLang, why === '', move === '');
-  return `${headerBlock(header)}${text}${header.name ? `\n\n${header.name}` : ''}`;
+  return `${buildSenderHeader(header)}${text}${header.name ? `\n\n${header.name}` : ''}`;
 }

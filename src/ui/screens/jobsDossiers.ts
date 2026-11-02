@@ -124,7 +124,11 @@ export function renderJobsDossiers(state: AppState, actions: JobsDossiersActions
     inputs: HTMLElement;
     region: HTMLElement;
     status: HTMLElement;
-    body: HTMLElement;
+    /** Rebuilt on every change: Prepare, or the heading, the errors and the retry box. */
+    top: HTMLElement;
+    /** Holds the tabs and editors, built once (see syncDocs). */
+    docsHost: HTMLElement;
+    docs?: { panels: Map<DossierPart, { el: HTMLElement; present?: boolean }> };
   }
   const secs = new Map<string, Sec>();
 
@@ -225,12 +229,19 @@ export function renderJobsDossiers(state: AppState, actions: JobsDossiersActions
     ];
   }
 
-  function results(sec: Sec): { nodes: HTMLElement[]; ready?: HTMLElement; firstError?: HTMLElement } {
+  function retryLabel(d: DossierState): string {
+    const missing = PARTS.filter((part) => !hasPart(d, part));
+    return t(missing.length === 1 ? `ui.jobs.dossiers.retry.${missing[0]}` : 'ui.jobs.dossiers.retry.both');
+  }
+
+  /** Heading, errors and the retry box (not while a retry runs: the status says what is being written). */
+  function results(sec: Sec, pending: boolean): { nodes: HTMLElement[]; ready?: HTMLElement; firstError?: HTMLElement } {
     const { d, p } = sec;
     const nodes: HTMLElement[] = [];
     const any = PARTS.some((part) => hasPart(d, part));
     const ready = any ? h('h3', { id: `${p}-ready`, class: 'dossier__ready', tabindex: -1 }, t('ui.jobs.dossiers.ready')) : undefined;
     if (ready) nodes.push(ready);
+    if (pending) return { nodes, ready };
     const errors = PARTS.flatMap((part) => {
       const kind = part === 'cv' ? d.cvError : d.letterError;
       if (!kind) return [];
@@ -263,79 +274,125 @@ export function renderJobsDossiers(state: AppState, actions: JobsDossiersActions
                 if (actions.hasKey()) actions.prepare(sec.id);
               },
             },
-            t('ui.jobs.dossiers.retry'),
+            retryLabel(d),
           ),
         ),
       );
     }
-    if (any) nodes.push(tabs(sec));
     return { nodes, ready, firstError: errors[0] };
   }
 
-  function tabs(sec: Sec): HTMLElement {
+  /**
+   * The tabs and their editors, built once per section and kept in place: a part that arrives
+   * later (retry) fills its own panel only, so an editor being used keeps its node, focus and caret.
+   */
+  function syncDocs(sec: Sec): void {
     const { d, p } = sec;
-    const list = h('div', { class: 'tabs dossier__tabs', role: 'tablist', 'aria-label': t('ui.jobs.dossiers.tabs', { title: sec.title }) });
-    const buttons = new Map<DossierPart, HTMLButtonElement>();
-    const panels = new Map<DossierPart, HTMLElement>();
-    for (const part of PARTS) {
-      const tabId = `${p}-tab-${part}`;
-      const panelId = `${p}-panel-${part}`;
-      const b = h('button', { id: tabId, type: 'button', role: 'tab', class: 'tab', 'aria-controls': panelId, onclick: () => select(part, false) }, t(`ui.jobs.dossiers.tab.${part}`));
-      buttons.set(part, b);
-      list.append(b);
-      panels.set(part, h('div', { id: panelId, class: 'dossier__panel', role: 'tabpanel', 'aria-labelledby': tabId }, ...partPanel(sec, part)));
+    if (!PARTS.some((part) => hasPart(d, part))) {
+      if (sec.docs) sec.docsHost.replaceChildren();
+      sec.docs = undefined;
+      return;
     }
-    function select(part: DossierPart, focus: boolean): void {
-      d.tab = part;
-      for (const x of PARTS) {
-        const on = x === part;
-        const b = buttons.get(x)!;
-        b.setAttribute('aria-selected', String(on));
-        b.tabIndex = on ? 0 : -1;
-        panels.get(x)!.hidden = !on;
+    if (!sec.docs) {
+      const list = h('div', { class: 'tabs dossier__tabs', role: 'tablist', 'aria-label': t('ui.jobs.dossiers.tabs', { title: sec.title }) });
+      const buttons = new Map<DossierPart, HTMLButtonElement>();
+      const panels = new Map<DossierPart, { el: HTMLElement; present?: boolean }>();
+      let current: DossierPart = 'cv';
+      const select = (part: DossierPart, focus: boolean): void => {
+        current = part;
+        for (const x of PARTS) {
+          const on = x === part;
+          const b = buttons.get(x)!;
+          b.setAttribute('aria-selected', String(on));
+          b.tabIndex = on ? 0 : -1;
+          panels.get(x)!.el.hidden = !on;
+        }
+        if (focus) buttons.get(part)!.focus();
+      };
+      for (const part of PARTS) {
+        const tabId = `${p}-tab-${part}`;
+        const panelId = `${p}-panel-${part}`;
+        const b = h(
+          'button',
+          {
+            id: tabId,
+            type: 'button',
+            role: 'tab',
+            class: 'tab',
+            'aria-controls': panelId,
+            onclick: () => {
+              d.tab = part;
+              select(part, false);
+            },
+          },
+          t(`ui.jobs.dossiers.tab.${part}`),
+        );
+        buttons.set(part, b);
+        list.append(b);
+        panels.set(part, { el: h('div', { id: panelId, class: 'dossier__panel', role: 'tabpanel', 'aria-labelledby': tabId }) });
       }
-      if (focus) buttons.get(part)!.focus();
+      list.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
+        e.preventDefault();
+        const i = PARTS.indexOf(current);
+        const n = PARTS.length;
+        const next = e.key === 'Home' ? PARTS[0]! : e.key === 'End' ? PARTS[n - 1]! : PARTS[(i + (e.key === 'ArrowRight' ? 1 : n - 1)) % n]!;
+        d.tab = next;
+        select(next, true);
+      });
+      sec.docs = { panels };
+      sec.docsHost.replaceChildren(h('div', { class: 'dossier__docs' }, list, ...PARTS.map((part) => panels.get(part)!.el)));
+      // The tab the user chose (kept across a language switch), else the first part that exists.
+      select(d.tab && hasPart(d, d.tab) ? d.tab : PARTS.find((part) => hasPart(d, part))!, false);
     }
-    list.addEventListener('keydown', (e) => {
-      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
-      e.preventDefault();
-      const i = PARTS.indexOf(d.tab ?? 'cv');
-      const n = PARTS.length;
-      const next = e.key === 'Home' ? PARTS[0]! : e.key === 'End' ? PARTS[n - 1]! : PARTS[(i + (e.key === 'ArrowRight' ? 1 : n - 1)) % n]!;
-      select(next, true);
-    });
-    select(d.tab ?? 'cv', false);
-    return h('div', { class: 'dossier__docs' }, list, ...PARTS.map((part) => panels.get(part)!));
+    for (const part of PARTS) {
+      const panel = sec.docs.panels.get(part)!;
+      const present = hasPart(d, part);
+      if (panel.present === present) continue;
+      panel.present = present;
+      panel.el.replaceChildren(...partPanel(sec, part));
+    }
   }
 
   function fill(sec: Sec): void {
-    const { d, region, status, body } = sec;
-    const hadFocus = region.contains(document.activeElement);
+    const { d, region, status, top } = sec;
+    const active = document.activeElement as HTMLElement | null;
+    const hadFocus = !!active && region.contains(active);
     const phase = actions.phase(sec.id);
     const pending = phase !== 'idle';
     if (pending) region.setAttribute('aria-busy', 'true');
     else region.removeAttribute('aria-busy');
     sec.inputs.hidden = dossierComplete(d);
+    const any = PARTS.some((x) => hasPart(d, x));
     let statusText = '';
     let target: HTMLElement | undefined;
-    if (pending) {
+    if (pending && !any) {
       statusText = t(phase === 'queued' ? 'ui.jobs.dossiers.queued' : 'ui.jobs.dossiers.pending');
-      body.replaceChildren(prepareButton(sec, true));
+      top.replaceChildren(prepareButton(sec, true));
       target = status;
-    } else if (d.status === 'done' || d.status === 'error') {
-      const r = results(sec);
-      statusText = t(dossierComplete(d) ? 'ui.jobs.dossiers.readyStatus' : PARTS.some((x) => hasPart(d, x)) ? 'ui.jobs.dossiers.partial' : 'ui.jobs.dossiers.failed');
-      body.replaceChildren(...r.nodes);
-      target = r.firstError ?? r.ready;
+    } else if (pending || d.status === 'done' || d.status === 'error') {
+      const r = results(sec, pending);
+      if (pending) {
+        // A retry: what is written stays visible and editable; the status names the missing part only.
+        const missing = PARTS.find((x) => !hasPart(d, x))!;
+        statusText = t(phase === 'queued' ? 'ui.jobs.dossiers.queued' : `ui.jobs.dossiers.retrying.${missing}`);
+        target = status;
+      } else {
+        statusText = t(dossierComplete(d) ? 'ui.jobs.dossiers.readyStatus' : any ? 'ui.jobs.dossiers.partial' : 'ui.jobs.dossiers.failed');
+        target = r.firstError ?? r.ready;
+      }
+      top.replaceChildren(...r.nodes);
     } else {
       const { line, hasKey } = costOrKey(sec);
       const btn = prepareButton(sec, !hasKey, line.id);
-      body.replaceChildren(line, btn);
+      top.replaceChildren(line, btn);
       target = btn;
     }
+    syncDocs(sec);
     if (status.textContent !== statusText) status.textContent = statusText;
-    // The focused control (Prepare, Retry) was replaced: the focus follows the offer's new state.
-    if (hadFocus) (target ?? region).focus();
+    // Focus follows the offer only when the focused control (Prepare, Retry) was replaced, or when it
+    // sat on the status: an editor in use keeps the focus.
+    if (hadFocus && (active === status || !active!.isConnected)) (target ?? region).focus();
   }
 
   const sectionEls = chosen.map(({ s, index, d }) => {
@@ -345,7 +402,9 @@ export function renderJobsDossiers(state: AppState, actions: JobsDossiersActions
     const hintId = `${p}-inputs-hint`;
     const meta = [l.company, l.via ? t('ui.jobs.offers.via', { name: l.via }) : undefined, scoreText(s.rule.score)].filter((x): x is string => !!x);
     const status = h('p', { id: `${p}-status`, class: 'dossier__status', role: 'status', 'aria-live': 'polite', tabindex: -1 });
-    const body = h('div', { class: 'dossier__body' });
+    const top = h('div', { class: 'dossier__top' });
+    const docsHost = h('div', { class: 'dossier__docs-host' });
+    const body = h('div', { class: 'dossier__body' }, top, docsHost);
     const region = h('div', { id: `${p}-region`, class: 'dossier__region', tabindex: -1 }, status, body);
     const partial = { d, p };
     const inputs = h(
@@ -355,7 +414,7 @@ export function renderJobsDossiers(state: AppState, actions: JobsDossiersActions
       inputField(partial, 'why', hintId),
       inputField(partial, 'move', hintId),
     );
-    const sec: Sec = { d, id: l.id, p, title: l.title, inputs, region, status, body };
+    const sec: Sec = { d, id: l.id, p, title: l.title, inputs, region, status, top, docsHost };
     secs.set(l.id, sec);
     const el = h(
       'section',

@@ -1884,10 +1884,18 @@ h1[tabindex='-1']:focus-visible {
   display: grid;
   gap: 10px;
 }
-.dossier__body > .btn {
+.dossier__top {
+  display: grid;
+  gap: 10px;
+}
+.dossier__top:empty,
+.dossier__docs-host:empty {
+  display: none;
+}
+.dossier__top > .btn {
   justify-self: start;
 }
-.dossier__body > p,
+.dossier__top > p,
 .dossier__retry-box > p {
   margin: 0;
 }

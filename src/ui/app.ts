@@ -17,6 +17,7 @@ import { loadProfile, saveProfile, validateProfile } from '../search/profile';
 import { buildReport, estimateReportCostEur } from '../search/report';
 import { DEFAULT_SOURCES, loadCustomSources, saveCustomSources, type LinkSource } from '../search/sources';
 import { saveSearch, type SavedSearch } from '../search/store';
+import type { Listing } from '../search/types';
 import { estimateTitlesCostEur, suggestTitles, suggestTitlesWithAi } from '../search/titles';
 import { AiError, type AiErrorKind, type ExtractedDoc, type Lang, type Offer } from '../types';
 import { focusHeading, h } from './dom';
@@ -96,6 +97,14 @@ export function registerModelCvScreen(mount: ModelCvMount | undefined): void {
 }
 
 export const KEY_STORAGE = 'cvpanel.apiKey';
+
+/**
+ * Starts queued ids while fewer than `max` run. An id that cannot start (`start` returns false)
+ * takes no slot and the next one is tried at once: the queue never stalls on a refused entry.
+ */
+export function drainQueue(queue: string[], running: () => number, max: number, start: (id: string) => boolean): void {
+  while (running() < max && queue.length > 0) start(queue.shift()!);
+}
 export const MIN_ROOM_MS = 1500;
 /** Minimum time of a search step (spec section 8), handed to the orchestrator. */
 export const MIN_STEP_MS = 600;
@@ -1061,9 +1070,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
   }
 
   function pumpDossiers(): void {
-    while (dossierRuns.size < MAX_DOSSIERS_AT_ONCE && dossierQueue.length > 0) {
-      void runDossier(dossierQueue.shift()!);
-    }
+    drainQueue(dossierQueue, () => dossierRuns.size, MAX_DOSSIERS_AT_ONCE, startDossier);
   }
 
   function prepareDossier(id: string): void {
@@ -1085,7 +1092,11 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     return x ? x : undefined;
   };
 
-  async function runDossier(id: string): Promise<void> {
+  /**
+   * Starts one queued offer, synchronously: false (and the entry settled) when it can no longer
+   * run (key gone, offer or entry gone), so drainQueue moves on to the next one at once.
+   */
+  function startDossier(id: string): boolean {
     const j = state.jobs;
     const d = j?.dossiers[id];
     const client = getClient();
@@ -1093,11 +1104,16 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     if (!j || !d || !client || !listing) {
       if (d) settle(d);
       dossiersView()?.refresh(id);
-      return;
+      return false;
     }
     const ac = new AbortController();
     dossierRuns.set(id, ac);
     dossiersView()?.refresh(id);
+    void runDossier(id, j, d, client, listing, ac);
+    return true;
+  }
+
+  async function runDossier(id: string, j: JobsState, d: DossierState, client: AiClient, listing: Listing, ac: AbortController): Promise<void> {
     const cv = j.cvDoc ?? { text: j.cvText, pages: 0, hasText: j.cvText.trim() !== '' };
     // The existing output-language selector; untouched, the offer's own language.
     const outLang = state.outLangTouched ? state.outLang : listing.lang;
@@ -1116,12 +1132,14 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     for (const part of ['cv', 'letter'] as const) {
       const errKey = part === 'cv' ? 'cvError' : 'letterError';
       if (d[part] !== undefined && !d[errKey]) continue;
-      const err = failure ?? result?.[errKey];
+      const text = result?.[part];
+      // No error and no text is not a dossier part: shown as an unexpected answer, never as ''.
+      const err = failure ?? result?.[errKey] ?? (text && text.trim() ? undefined : 'bad_response');
       if (err) {
         d[part] = undefined;
         d[errKey] = err;
       } else {
-        d[part] = result?.[part] ?? '';
+        d[part] = text;
         d[errKey] = undefined;
       }
     }
