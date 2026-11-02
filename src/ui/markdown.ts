@@ -13,10 +13,16 @@ export function countPlaceholders(md: string): number {
   return (md.match(new RegExp(PLACEHOLDER, 'giu')) ?? []).length;
 }
 
+/** A longer link text or address is not a link: it stays literal text. */
+export const MAX_LINK_TEXT = 500;
+export const MAX_LINK_URL = 2000;
+
 const INLINE = new RegExp(
   [
     `(?<ph>${PLACEHOLDER})`,
-    String.raw`\[(?<lt>[^\]\n]+)\]\((?<lu>[^)\s]*)\)`,
+    // Both groups bounded (K3): an unbounded text group rescans the rest of the line from
+    // every "[", which is quadratic on "[[[[…".
+    String.raw`\[(?<lt>[^\]\n]{1,${MAX_LINK_TEXT}})\]\((?<lu>[^)\s]{0,${MAX_LINK_URL}})\)`,
     String.raw`\*\*(?<b1>.+?)\*\*`,
     String.raw`(?<![\p{L}\p{N}_])__(?<b2>.+?)__(?![\p{L}\p{N}_])`,
     String.raw`\*(?<i1>[^*\s](?:[^*]*?[^*\s])?)\*`,

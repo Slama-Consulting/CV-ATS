@@ -100,14 +100,58 @@ describe('countPlaceholders', () => {
   });
 });
 
+/** Backstop only (K4): the assertions that matter are on structure; this catches a hang, not a slowdown. */
+const BACKSTOP_MS = 10_000;
+function timedRender(md: string): { el: HTMLElement; ms: number } {
+  const t0 = performance.now();
+  const el = renderMarkdown(md);
+  return { el, ms: performance.now() - t0 };
+}
+
 describe('performance', () => {
-  it('renders a 30 000-character single line in under 1 s', () => {
+  it('a 30 000-character single line of half-open markers: one paragraph, a fixed, linear structure', () => {
     const line = Array.from({ length: 3000 }, (_, i) => (i % 3 === 0 ? '**gras [À COMPLÉTER' : 'mot*_`[')).join(' ').slice(0, 30000);
     expect(line.length).toBe(30000);
-    const t0 = performance.now();
-    const out = renderMarkdown(line);
-    expect(performance.now() - t0).toBeLessThan(1000);
-    expect(out.textContent?.length).toBeGreaterThan(0);
+    const { el, ms } = timedRender(line);
+    expect(el.children).toHaveLength(1);
+    // One bold span (the first "**" pairs with the last one), "*…*" italics between the
+    // other markers, never a placeholder (none is closed) and never an anchor.
+    expect(el.querySelectorAll('strong')).toHaveLength(1);
+    expect(el.querySelectorAll('em')).toHaveLength(1664);
+    expect(el.querySelectorAll('mark, a')).toHaveLength(0);
+    expect(el.textContent).toHaveLength(26668);
+    expect(ms).toBeLessThan(BACKSTOP_MS);
+  });
+});
+
+describe('K3: links are bounded (text 1-500, address 0-2000 characters)', () => {
+  it("'[a](x' repeated 20 000 times: no link, no element, the text is kept exactly", () => {
+    const md = '[a](x'.repeat(20000);
+    const { el, ms } = timedRender(md);
+    expect(Array.from(el.children).map((c) => c.tagName)).toEqual(['P']);
+    expect(el.querySelectorAll('*')).toHaveLength(1);
+    expect(el.textContent).toBe(md);
+    expect(ms).toBeLessThan(BACKSTOP_MS);
+  });
+
+  it("'[' repeated 50 000 times: one paragraph, the text is kept exactly", () => {
+    const md = '['.repeat(50000);
+    const { el, ms } = timedRender(md);
+    expect(el.querySelectorAll('*')).toHaveLength(1);
+    expect(el.textContent).toBe(md);
+    expect(ms).toBeLessThan(BACKSTOP_MS);
+  });
+
+  it('link text of 500 characters is a link, 501 is literal text', () => {
+    const at = (n: number) => renderMarkdown(`[${'a'.repeat(n)}](https://x.y)`).textContent;
+    expect(at(500)).toBe(`${'a'.repeat(500)} (https://x.y)`);
+    expect(at(501)).toBe(`[${'a'.repeat(501)}](https://x.y)`);
+  });
+
+  it('a link address of 2000 characters is read, 2001 is literal text', () => {
+    const url = (n: number) => `https://x.y/${'u'.repeat(n - 'https://x.y/'.length)}`;
+    expect(renderMarkdown(`[t](${url(2000)})`).textContent).toBe(`t (${url(2000)})`);
+    expect(renderMarkdown(`[t](${url(2001)})`).textContent).toBe(`[t](${url(2001)})`);
   });
 });
 
@@ -206,11 +250,7 @@ describe('pipe tables: caps against DOM amplification', () => {
     tr: el.querySelectorAll('tr').length,
     table: el.querySelectorAll('table').length,
   });
-  function timed(md: string): { el: HTMLElement; ms: number } {
-    const t0 = performance.now();
-    const el = renderMarkdown(md);
-    return { el, ms: performance.now() - t0 };
-  }
+  const timed = timedRender;
   const cellsOf = (c: ReturnType<typeof count>) => c.th + c.td;
 
   it('exposes the caps', () => {
@@ -226,7 +266,7 @@ describe('pipe tables: caps against DOM amplification', () => {
     const { el, ms } = timed(md);
     expect(count(el)).toEqual({ th: 0, td: 0, tr: 0, table: 0 });
     expect(el.textContent).toContain('x|');
-    expect(ms).toBeLessThan(1500);
+    expect(ms).toBeLessThan(BACKSTOP_MS);
   });
 
   it('a header one column too wide is a paragraph, 20 columns is a table', () => {
@@ -246,7 +286,7 @@ describe('pipe tables: caps against DOM amplification', () => {
     expect(c.tr).toBe(MAX_TABLE_CELLS); // the header row and the body rows
     expect(c.table).toBe(1);
     expect(el.querySelector('p')).not.toBeNull();
-    expect(ms).toBeLessThan(1500);
+    expect(ms).toBeLessThan(BACKSTOP_MS);
   });
 
   it('(c) a 20-column header with 3 000 rows: at most 2 000 cells, rows are whole until the cap', () => {
@@ -258,7 +298,7 @@ describe('pipe tables: caps against DOM amplification', () => {
     expect(c.th).toBe(20);
     expect(c.td).toBe(1980); // 99 whole rows of 20 cells: the next row would pass 2 000
     expect(c.tr).toBe(100);
-    expect(ms).toBeLessThan(1500);
+    expect(ms).toBeLessThan(BACKSTOP_MS);
   });
 
   it('(d) thousands of tiny one-row tables back to back: the document stops at 5 000 cells', () => {
@@ -270,7 +310,7 @@ describe('pipe tables: caps against DOM amplification', () => {
     expect(c.table).toBe(MAX_DOC_CELLS / 2);
     expect(c.tr).toBe(MAX_DOC_CELLS);
     expect(el.querySelector('p')).not.toBeNull(); // the tables after the cap are paragraphs
-    expect(ms).toBeLessThan(1500);
+    expect(ms).toBeLessThan(BACKSTOP_MS);
   });
 
   it('the document cap also cuts a table in the middle: three big tables give exactly 5 000 cells', () => {
@@ -282,21 +322,23 @@ describe('pipe tables: caps against DOM amplification', () => {
     expect(c.th).toBe(3);
     expect(c.tr).toBe(MAX_DOC_CELLS);
     expect(el.querySelector('p')).not.toBeNull();
-    expect(ms).toBeLessThan(1500);
+    expect(ms).toBeLessThan(BACKSTOP_MS);
   });
 
   it('wide rows below the caps stay linear: 100 000 characters of 20-column rows', () => {
     const row = '|' + 'ab|'.repeat(20);
     const md = ['|' + 'h|'.repeat(20), '|' + '-|'.repeat(20), ...Array.from({ length: 1500 }, () => row)].join('\n');
     const { el, ms } = timed(md);
-    expect(cellsOf(count(el))).toBeLessThanOrEqual(MAX_TABLE_CELLS);
-    expect(ms).toBeLessThan(1500);
+    expect(count(el)).toEqual({ th: 20, td: 1980, tr: 100, table: 1 });
+    expect(el.querySelectorAll('p')).toHaveLength(1); // the 1 401 rows past the cap, one paragraph
+    expect(ms).toBeLessThan(BACKSTOP_MS);
   });
 
   it('a very long row is cut without being read to the end into cells', () => {
     const md = ['|a|b|', '|-|-|', '|1|2|' + '3|'.repeat(50000)].join('\n');
     const { el, ms } = timed(md);
-    expect(el.querySelectorAll('tbody td')).toHaveLength(2);
-    expect(ms).toBeLessThan(1500);
+    expect(Array.from(el.querySelectorAll('tbody td')).map((td) => td.textContent)).toEqual(['1', '2']);
+    expect(el.querySelectorAll('p')).toHaveLength(0);
+    expect(ms).toBeLessThan(BACKSTOP_MS);
   });
 });

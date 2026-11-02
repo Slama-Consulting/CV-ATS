@@ -548,25 +548,56 @@ describe('runEngineSearch: listing enums', () => {
 });
 
 describe('runEngineSearch: cost and limits', () => {
-  it('reads a 2 MB data line sent in 16 KB chunks quickly', async () => {
-    const line = enc.encode(`data: ${'y'.repeat(2_000_000)}\n\n`);
+  /**
+   * Work counter (K4): the characters the parser joins (tail pieces, data lines). A parser that
+   * re-joins the whole tail at every chunk joins O(n^2 / chunk) characters; a linear one about n.
+   */
+  async function collectCountingJoins(chunks: Uint8Array[]): Promise<{ out: EngineEvent[]; joined: number; ms: number }> {
+    const spy = vi.spyOn(Array.prototype, 'join');
+    const t = performance.now();
+    try {
+      const out = await collect(chunks);
+      const joined = spy.mock.results.reduce((n, r) => n + (typeof r.value === 'string' ? r.value.length : 0), 0);
+      return { out, joined, ms: performance.now() - t };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+  /** Backstop only: the count above is the assertion that matters. */
+  const BACKSTOP_MS = 10_000;
+
+  it('reads a 2 MB data line sent in 16 KB chunks: the line is joined about once', async () => {
+    const line = enc.encode(`data: ${'y'.repeat(2_000_000)}
+
+`);
     const chunks: Uint8Array[] = [];
     for (let i = 0; i < line.length; i += 16 * 1024) chunks.push(line.slice(i, i + 16 * 1024));
-    const t = performance.now();
-    const out = await collect([...chunks, ev({ type: 'done' })]);
+    const { out, joined, ms } = await collectCountingJoins([...chunks, enc.encode(`data: ${JSON.stringify({ type: 'done' })}
+
+`)]);
+    expect(chunks.length).toBe(123);
     expect(out).toEqual([{ type: 'done' }]);
-    expect(performance.now() - t).toBeLessThan(1000);
+    // the tail once (all but the last chunk), the data line once (as the payload), a few short strings
+    expect(joined).toBeGreaterThan(2 * 2_000_000 - 16 * 1024);
+    expect(joined).toBeLessThan(2 * 2_000_000 + 10_000);
+    expect(ms).toBeLessThan(BACKSTOP_MS);
   });
 
-  it('stays linear on a 7 MB line sent in 1 KB chunks (a rescan per chunk would take many seconds)', async () => {
-    const line = enc.encode(`data: ${'y'.repeat(7_000_000)}\n\n`);
+  it('stays linear on a 7 MB line sent in 1 KB chunks (a rescan per chunk would join billions of characters)', async () => {
+    const line = enc.encode(`data: ${'y'.repeat(7_000_000)}
+
+`);
     const chunks: Uint8Array[] = [];
     for (let i = 0; i < line.length; i += 1024) chunks.push(line.slice(i, i + 1024));
-    const t = performance.now();
-    const out = await collect([...chunks, ev({ type: 'done' })]);
+    const { out, joined, ms } = await collectCountingJoins([...chunks, enc.encode(`data: ${JSON.stringify({ type: 'done' })}
+
+`)]);
+    expect(chunks.length).toBe(6836);
     expect(out).toEqual([{ type: 'done' }]);
-    expect(performance.now() - t).toBeLessThan(3000);
-  });
+    expect(joined).toBeGreaterThan(2 * 7_000_000 - 1024);
+    expect(joined).toBeLessThan(2 * 7_000_000 + 10_000);
+    expect(ms).toBeLessThan(BACKSTOP_MS);
+  }, 20_000);
 
   it('keeps a CR held at a chunk end working with the scan offset', async () => {
     const a = JSON.stringify({ type: 'source_started', sourceId: 'a' });
