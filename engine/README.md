@@ -1,10 +1,10 @@
 # Moteur local de recherche
 
-Petit serveur Node qui tourne **sur votre machine**, à côté du site. Il sert le site construit (`dist/`) et lui permet de lancer la recherche d'annonces sur Free-Work avec un navigateur piloté (Playwright, Chromium).
+Petit serveur Node qui tourne **sur votre machine**, à côté du site. Il sert le site construit (`dist/`) et lui permet de lancer la recherche d'annonces sur Free-Work et Codeur.com avec un navigateur piloté (Playwright, Chromium).
 
-## Périmètre : Free-Work uniquement
+## Périmètre : Free-Work et Codeur.com
 
-Décision de Walid (R7) : le moteur est construit pour **Free-Work seul**, pour un **usage personnel**. **APEC est exclu** et n'est pas implémenté. Voir `SOURCES.md` pour l'analyse des sources.
+Décision de Walid (R7) : le moteur est construit pour **Free-Work**, puis **Codeur.com** (2026-11-02), pour un **usage personnel**. **APEC est exclu** et n'est pas implémenté ; LeHibou (mur Cloudflare), FreelanceRepublik (CGU : robots interdits) et Comet (pas de liste publique) ont été examinés le 2026-11-02 et restent des liens. Voir `SOURCES.md` pour l'analyse des sources.
 
 ## Responsabilité
 
@@ -29,7 +29,7 @@ Le moteur écoute sur `http://127.0.0.1:8787`. Si le port est pris, il s'arrête
 
 ## Ce que lit le moteur, et comment
 
-Une seule source : Free-Work (`kind: 'engine'` dans le catalogue). Les autres sites restent des liens que vous ouvrez vous-même.
+Deux sources : Free-Work et Codeur.com (`kind: 'engine'` dans le catalogue). Codeur.com : le moteur lit la liste publique `/projects` (3 pages au plus, jamais de recherche par paramètre : son `robots.txt` l'interdit) et filtre vos intitulés localement ; ce sont des projets de clients, pas des fiches de TJM. Les autres sites restent des liens que vous ouvrez vous-même.
 
 - Chromium propre à chaque lancement : **pas** votre profil, **pas** vos cookies, identité par défaut du navigateur (rien n'est masqué ni imité), pas de proxy.
 - Au plus **50 annonces** par lecture (même si la recherche en demande plus) et **3 pages** de résultats en tout ; **1 seconde au moins** entre deux chargements de page ; **90 secondes** au plus pour la source.
@@ -37,7 +37,7 @@ Une seule source : Free-Work (`kind: 'engine'` dans le catalogue). Les autres si
 - Une page d'annonce n'est ouverte que si le titre de la carte contient un mot-clé d'un intitulé demandé, et seulement jusqu'au plafond de 50 annonces, dans un budget de **60 secondes** pour l'ensemble des pages d'annonce ; la description est coupée à 6 000 caractères.
 - **La zone n'est pas utilisée.** La requête de recherche contient le champ `zone` du site (80 caractères au plus, il peut être vide) et le moteur le valide, mais le lecteur de Free-Work ne s'en sert pas : l'adresse de recherche ne contient que les intitulés.
 - Rien n'est téléchargé que le HTML : images, polices, médias et feuilles de style sont bloqués.
-- Seul `free-work.com` (et ses sous-domaines) est contacté : toute requête vers un autre hôte (traqueurs, bibliothèques tierces) est annulée.
+- Seul le site lu (`free-work.com` ou `codeur.com`, et leurs sous-domaines) est contacté : toute requête vers un autre hôte (traqueurs, bibliothèques tierces) est annulée.
 - Une page d'erreur HTTP (4xx/5xx) n'est jamais traitée comme une fin normale : signes de vérification anti-robot → `blocked`, sinon `changed`.
 - **Page de résultats vides jamais observée en direct** : la phrase « aucune mission… » n'est cherchée que dans la zone principale de la page, et c'est une hypothèse. À faire par Walid : lancer une recherche absurde (mot sans résultat), enregistrer la page comme fixture et vérifier que le moteur répond `source_done` à 0 et non `changed`.
 - Ne visite jamais `/login`, `/logout` ni `/fw-deals`.
