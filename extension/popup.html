@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Panel CV</title>
+    <style>
+      body { font: 14px/1.4 system-ui, sans-serif; margin: 0; padding: 14px; width: 340px; color: #1d1d1f; background: #fff; }
+      h1 { font-size: 15px; margin: 0 0 8px; }
+      p { margin: 0 0 10px; }
+      ul { margin: 0 0 10px; padding-left: 18px; font-size: 12px; columns: 2; }
+      button { font: inherit; padding: 6px 12px; cursor: pointer; margin-right: 6px; }
+      #state { font-weight: 600; }
+      @media (prefers-color-scheme: dark) { body { color: #f2f2f2; background: #1e1e1e; } }
+    </style>
+  </head>
+  <body>
+    <h1>Panel CV : acc&egrave;s aux sites</h1>
+    <p>
+      L&rsquo;extension n&rsquo;ouvre et ne lit que les onglets que le panel lui demande, et seulement sur ces sites. Elle ne
+      fait aucune requ&ecirc;te, ne clique pas, ne se connecte pas.
+    </p>
+    <ul id="sites"></ul>
+    <p>Acc&egrave;s : <span id="state" role="status" aria-live="polite">&hellip;</span></p>
+    <button id="grant" type="button">Autoriser ces sites</button>
+    <button id="revoke" type="button">Retirer l&rsquo;acc&egrave;s</button>
+    <script src="popup.js" type="module"></script>
+  </body>
+</html>

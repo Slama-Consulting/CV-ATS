@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "Panel CV - lecteur d'onglets",
+  "version": "0.1.0",
+  "description": "Ouvre les recherches que vous avez choisies dans le panel CV, puis lit le texte visible des onglets qu'elle a ouverts, apres votre clic. Aucune requete, aucun clic, aucune connexion de sa part.",
+  "minimum_chrome_version": "111",
+  "permissions": ["scripting", "storage"],
+  "optional_host_permissions": [
+    "https://*.malt.fr/*",
+    "https://*.malt.com/*",
+    "https://*.welcometothejungle.com/*",
+    "https://*.upwork.com/*",
+    "https://*.linkedin.com/*",
+    "https://*.fiverr.com/*",
+    "https://*.freelancer.com/*",
+    "https://*.apec.fr/*",
+    "https://*.indeed.com/*",
+    "https://*.lehibou.com/*",
+    "https://*.comet.co/*",
+    "https://*.freelancerepublik.com/*",
+    "https://*.cremedelacreme.io/*",
+    "https://*.pylote.io/*",
+    "https://*.free-work.com/*",
+    "https://*.codeur.com/*"
+  ],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "content_scripts": [
+    {
+      "matches": ["http://localhost/*", "http://127.0.0.1/*"],
+      "js": ["content-bridge.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ],
+  "action": { "default_title": "Panel CV - acces aux sites", "default_popup": "popup.html" }
+}
