@@ -726,12 +726,17 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
       return;
     }
     j.formError = undefined;
+    // Another CV: its titles are proposed again, from the saved (or default) titles, not from
+    // the list built on the previous CV.
+    const cvChanged = j.titlesReady && cv.doc.text !== j.cvText;
+    if (cvChanged) j.titlesReady = false;
     j.cvText = cv.doc.text;
     j.cvDoc = cv.doc;
     if (!j.titlesReady) {
       // Profile titles ∪ titles inferred from the CV, all preselected, at most 10.
+      const base = cvChanged ? loadProfile(storage).titles : j.profile.titles;
       const merged: string[] = [];
-      for (const title of [...j.profile.titles, ...suggestTitles(j.cvText, state.outLang)]) {
+      for (const title of [...base, ...suggestTitles(j.cvText, state.outLang)]) {
         if (merged.length >= MAX_TITLES) break;
         if (!merged.some((m) => m.toLowerCase() === title.toLowerCase())) merged.push(title);
       }
@@ -859,8 +864,12 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     abortRun();
     abortReports();
     abortDossiers();
-    // A new search starts from a clean slate: the dossiers (they hold the CV) are dropped now.
+    // A new search starts from a clean slate: the dossiers (they hold the CV) are dropped now, and
+    // the previous offers too, so a failed search never leads back to them (History → Back).
     j.dossiers = {};
+    j.listings = [];
+    j.selected = [];
+    j.searchResult = undefined;
     const token = ++runToken;
     const abort = new AbortController();
     runAbort = abort;

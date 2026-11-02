@@ -10,7 +10,7 @@ import { estimateSearchCostRangeEur, type OrchestratorDeps, type SearchInput, ty
 import { PROFILE_KEY } from '../../src/search/profile';
 import { CUSTOM_SOURCES_KEY, DEFAULT_SOURCES } from '../../src/search/sources';
 import { RUNS_KEY } from '../../src/search/store';
-import { estimateTitlesCostEur } from '../../src/search/titles';
+import { estimateTitlesCostEur, suggestTitles } from '../../src/search/titles';
 import type { Listing, ScoredListing, SearchProfile } from '../../src/search/types';
 import { createApp, type AppDeps } from '../../src/ui/app';
 import { formatEur } from '../../src/ui/cvInput';
@@ -1023,6 +1023,52 @@ describe('fix round 1', () => {
     $<HTMLButtonElement>(none.root, '#history-link').click();
     $<HTMLButtonElement>(none.root, '#history-back').click();
     expect(none.root.querySelector('#jobs-titles-heading')).not.toBeNull();
+  });
+
+  it('titles: a changed CV proposes titles from the new CV at the next Continuer; an unchanged CV keeps the choices', async () => {
+    const h = mount();
+    await toTitles(h);
+    expect(titleTexts(h)).toEqual(['Android Developer', 'Tech Lead Android', 'Android Automotive', ...suggestTitles(CV_TEXT, 'fr')]);
+    check(titleBoxes(h)[0]!, false);
+    $<HTMLButtonElement>(h.root, '#jobs-back').click();
+    $<HTMLButtonElement>(h.root, '#jobs-continue').click();
+    await flush();
+    expect(checkedTitles(h)).not.toContain('Android Developer'); // same CV: the choice is kept
+    $<HTMLButtonElement>(h.root, '#jobs-back').click();
+    const javaCv = 'John Roe\nExpérience\nDéveloppeur Java chez Acme 2015 - 2024\nCompétences : Java, Spring.';
+    expect(suggestTitles(javaCv, 'fr')).toContain('Java Developer');
+    type($(h.root, '#jcv-text'), javaCv);
+    $<HTMLButtonElement>(h.root, '#jobs-continue').click();
+    await flush();
+    const expected = ['Android Developer', 'Tech Lead Android', 'Android Automotive', ...suggestTitles(javaCv, 'fr').filter((x) => !['Android Developer', 'Tech Lead Android', 'Android Automotive'].includes(x))];
+    expect(titleTexts(h)).toEqual(expected);
+    expect(checkedTitles(h)).toEqual(expected);
+    expect(titleTexts(h)).not.toContain('Python Developer');
+  });
+
+  it('stale state: after a FAILED search, History → Back goes to screen 2, never to the previous search offers', async () => {
+    let calls = 0;
+    const h = mount({
+      run: async () => {
+        calls++;
+        if (calls === 1) return { ...EMPTY, listings: [S(L(1, { title: 'Ancienne offre' }), 4)] };
+        throw new Error('search failed');
+      },
+    });
+    await toTitles(h);
+    launch(h);
+    await flush();
+    $<HTMLButtonElement>(h.root, '#jobs-see-offers').click();
+    check($$<HTMLInputElement>(h.root, '#jobs-offers-list input[type="checkbox"]')[0]!, true);
+    $<HTMLButtonElement>(h.root, '#jobs-offers-criteria').click();
+    launch(h);
+    await flush();
+    expect($(h.root, '#jobs-failed').textContent).toBe('La recherche s’est interrompue avant la fin.');
+    $<HTMLButtonElement>(h.root, '#history-link').click();
+    $<HTMLButtonElement>(h.root, '#history-back').click();
+    expect(h.root.querySelector('#jobs-offers-heading')).toBeNull();
+    expect(h.root.querySelector('#jobs-titles-heading')).not.toBeNull();
+    expect(h.root.textContent).not.toContain('Ancienne offre');
   });
 
   it('« Ajouter un site » is a legend of its own fieldset', async () => {
