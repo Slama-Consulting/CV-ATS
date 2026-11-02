@@ -13,7 +13,7 @@ Un troisième onglet, « Trouver des missions », en six écrans : CV, postes et
 - Rien n'est envoyé à un employeur ni à un site d'offres. Coût affiché avant chaque appel payant.
 - Crédits `career-ops` et `/hiring-panel` dans le pied de page et dans `THIRD_PARTY_NOTICES.md`.
 
-Résultat des vérifications automatiques : site 51 fichiers / 1190 tests, moteur 6 fichiers / 180 tests, `npm run build` et `tsc` du moteur sans erreur.
+Résultat des vérifications automatiques : site 52 fichiers / 1206 tests, moteur 6 fichiers / 182 tests (après la vague finale de corrections), `npm run build` et `tsc` du moteur sans erreur.
 
 ## Ce que tu as décidé
 
