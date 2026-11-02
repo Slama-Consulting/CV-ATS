@@ -914,30 +914,30 @@ describe('fix round 1', () => {
   const customs = (n: number) =>
     Array.from({ length: n }, (_, i) => ({ label: `Site ${i}`, urlTemplate: `https://s${i}.example.com/?q={mots}` }));
 
-  it('I1: 25 checked sources (12 catalogue + 13 custom) all reach runSearch and the saved profile', async () => {
+  it('I1: 28 checked sources (15 catalogue + 13 custom) all reach runSearch and the saved profile', async () => {
     window.localStorage.setItem(CUSTOM_SOURCES_KEY, JSON.stringify(customs(13)));
     const h = mount();
     await toTitles(h);
     for (const b of $$<HTMLInputElement>(h.root, '#jobs-sources input[type="checkbox"]')) check(b, true);
-    expect(checkedSources(h)).toHaveLength(25);
+    expect(checkedSources(h)).toHaveLength(28);
     launch(h);
     await flush();
     const deps = h.runSearch.mock.calls[0]![0] as OrchestratorDeps;
     const sent = (h.runSearch.mock.calls[0]![1] as SearchInput).profile.sourceIds;
     expect(sent).toEqual(deps.catalogue.map((s) => s.id));
-    expect(sent).toHaveLength(25);
-    expect(new Set(sent).size).toBe(25);
+    expect(sent).toHaveLength(28);
+    expect(new Set(sent).size).toBe(28);
     expect(savedProfile().sourceIds).toEqual(sent);
   });
 
-  it('I1: the full 32 (12 + 20 custom) are kept', async () => {
+  it('I1: the full 35 (15 + 20 custom) are kept', async () => {
     window.localStorage.setItem(CUSTOM_SOURCES_KEY, JSON.stringify(customs(20)));
     const h = mount();
     await toTitles(h);
     for (const b of $$<HTMLInputElement>(h.root, '#jobs-sources input[type="checkbox"]')) check(b, true);
     launch(h);
     await flush();
-    expect((h.runSearch.mock.calls[0]![1] as SearchInput).profile.sourceIds).toHaveLength(32);
+    expect((h.runSearch.mock.calls[0]![1] as SearchInput).profile.sourceIds).toHaveLength(35);
   });
 
   it('K1: screen 2 has no zone control (EN too); the stored zone is kept, saved and sent to the search untouched', async () => {

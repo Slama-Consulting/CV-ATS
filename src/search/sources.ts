@@ -44,6 +44,9 @@ export const DEFAULT_SOURCES: readonly LinkSource[] = frozen([
   { id: 'codeur', label: 'Codeur.com', kind: 'link', freelance: true, homeUrl: 'https://www.codeur.com/projects' },
   { id: 'pylote', label: 'Pylote', kind: 'link', freelance: true, homeUrl: 'https://pylote.io/' },
   { id: 'upwork', label: 'Upwork', kind: 'link', freelance: true, urlTemplate: 'https://www.upwork.com/nx/search/jobs/?q={mots}' },
+  { id: 'malt', label: 'Malt', kind: 'link', freelance: true, homeUrl: 'https://www.malt.fr/' },
+  { id: 'fiverr', label: 'Fiverr', kind: 'link', freelance: true, homeUrl: 'https://www.fiverr.com/' },
+  { id: 'freelancer', label: 'Freelancer.com', kind: 'link', freelance: true, homeUrl: 'https://www.fr.freelancer.com/jobs/' },
   { id: 'wttj', label: 'Welcome to the Jungle', kind: 'link', freelance: false, homeUrl: 'https://www.welcometothejungle.com/fr/jobs' },
   { id: 'indeed', label: 'Indeed', kind: 'link', freelance: false, urlTemplate: 'https://fr.indeed.com/jobs?q={mots}' },
   // LinkedIn: link only, never an engine (its terms forbid automated collection).

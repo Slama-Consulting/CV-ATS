@@ -53,11 +53,11 @@ describe('validateProfile', () => {
     expect(p.weights.remote).toBe(0.4);
     expect(p.contract).toBe('freelance');
   });
-  it('keeps every catalogue source plus the custom cap (32 ids), unique, and no more', () => {
+  it('keeps every catalogue source plus the custom cap (35 ids), unique, and no more', () => {
     const ids = Array.from({ length: DEFAULT_SOURCES.length + MAX_CUSTOM_SOURCES + 3 }, (_, i) => `s${i}`);
     expect(MAX_PROFILE_SOURCES).toBe(DEFAULT_SOURCES.length + MAX_CUSTOM_SOURCES);
-    expect(MAX_PROFILE_SOURCES).toBe(32);
-    expect(validateProfile({ sourceIds: ids }).sourceIds).toEqual(ids.slice(0, 32));
+    expect(MAX_PROFILE_SOURCES).toBe(35);
+    expect(validateProfile({ sourceIds: ids }).sourceIds).toEqual(ids.slice(0, 35));
     expect(validateProfile({ sourceIds: ['a', 'b', 'a', ' b ', 'c'] }).sourceIds).toEqual(['a', 'b', 'c']);
   });
   it('keeps an empty zone (no zone filter); only a missing or non-string zone falls back to France', () => {
