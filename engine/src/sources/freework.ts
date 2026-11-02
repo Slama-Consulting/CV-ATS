@@ -36,7 +36,7 @@ const MAX_DESC = 6000;
 
 // ---------------------------------------------------------------- parsing helpers
 
-function fold(s: string): string {
+export function fold(s: string): string {
   return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 }
 
@@ -291,7 +291,7 @@ function tokens(s: string): string[] {
 }
 
 /** Keywords of the requested titles; generic words alone do not count. */
-function keywordsOf(titles: string[]): string[] {
+export function keywordsOf(titles: string[]): string[] {
   const all = titles.flatMap(tokens);
   const specific = all.filter((t) => !GENERIC.has(t));
   return [...new Set(specific.length > 0 ? specific : all)];

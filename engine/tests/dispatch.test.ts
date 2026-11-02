@@ -10,17 +10,20 @@ const noop = (): void => {};
 const request = { titles: ['Android'], sourceIds: ['x'], maxPerSource: 5, zone: 'France' };
 
 describe('source dispatch', () => {
-  it('offers Free-Work only', () => {
-    expect(ENGINE_SOURCES).toEqual([{ id: 'free-work', label: 'Free-Work' }]);
+  it('offers Free-Work and Codeur.com only', () => {
+    expect(ENGINE_SOURCES).toEqual([
+      { id: 'free-work', label: 'Free-Work' },
+      { id: 'codeur', label: 'Codeur.com' },
+    ]);
   });
 
-  it.each(['apec', 'upwork', 'linkedin', 'indeed', 'freework', '', 'free-work/../apec'])('refuses %j without running anything', async (id) => {
+  it.each(['apec', 'upwork', 'linkedin', 'indeed', 'freework', 'lehibou', 'comet', 'freelancerepublik', 'codeur.com', 'codeur/../apec', '', 'free-work/../apec'])('refuses %j without running anything', async (id) => {
     await expect(runSource(id, request, noop, new AbortController().signal)).rejects.toThrow('Source non acceptée');
   });
 
-  it('no APEC reader exists in the engine', () => {
+  it('no reader exists for the sites whose terms forbid robots, or that sit behind a challenge (engine/SOURCES.md)', () => {
     const files = fs.readdirSync(path.join(here, '..', 'src', 'sources'));
-    expect(files.filter((f) => /apec/i.test(f))).toEqual([]);
+    expect(files.filter((f) => /apec|freelancerepublik|lehibou|comet|upwork|linkedin/i.test(f))).toEqual([]);
   });
 
   it('main.ts is wired to the dispatcher and to a dist/ check', () => {
