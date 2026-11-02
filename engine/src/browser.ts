@@ -29,29 +29,32 @@ export function shouldBlockResource(resourceType: string): boolean {
   return BLOCKED_TYPES.has(resourceType);
 }
 
-/** Only free-work.com and its subdomains are ever contacted: no tracker, no third-party bundle. */
-export function isAllowedHost(url: string): boolean {
+/** The site read by default. Each reader names its own host(s): see openBrowser(). */
+export const FREEWORK_HOSTS: readonly string[] = ['free-work.com'];
+
+/** Only the given sites and their subdomains are ever contacted: no tracker, no third-party bundle. */
+export function isAllowedHost(url: string, hosts: readonly string[] = FREEWORK_HOSTS): boolean {
   try {
     const h = new URL(url).hostname.toLowerCase();
-    return h === 'free-work.com' || h.endsWith('.free-work.com');
+    return hosts.some((d) => h === d || h.endsWith('.' + d));
   } catch {
     return false;
   }
 }
 
-export function shouldBlockRequest(resourceType: string, url: string): boolean {
-  return shouldBlockResource(resourceType) || !isAllowedHost(url);
+export function shouldBlockRequest(resourceType: string, url: string, hosts: readonly string[] = FREEWORK_HOSTS): boolean {
+  return shouldBlockResource(resourceType) || !isAllowedHost(url, hosts);
 }
 
 const DEFAULT_NAV_TIMEOUT_MS = 30_000;
 
-export async function openBrowser(): Promise<BrowserLike> {
+export async function openBrowser(hosts: readonly string[] = FREEWORK_HOSTS): Promise<BrowserLike> {
   // Loaded on demand so that the pure parts (and their tests) never need Chromium.
   const { chromium } = await import('playwright');
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ acceptDownloads: false, serviceWorkers: 'block' });
   await context.route('**/*', (route) => {
-    if (shouldBlockRequest(route.request().resourceType(), route.request().url())) return route.abort();
+    if (shouldBlockRequest(route.request().resourceType(), route.request().url(), hosts)) return route.abort();
     return route.continue();
   });
   return {

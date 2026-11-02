@@ -18,6 +18,22 @@ describe('third-party hosts', () => {
   });
 });
 
+describe('per-site host allowlist', () => {
+  const codeur = ['codeur.com'];
+  it('Codeur.com reading contacts codeur.com and its subdomains only, not free-work.com', () => {
+    expect(shouldBlockRequest('document', 'https://www.codeur.com/projects', codeur)).toBe(false);
+    expect(shouldBlockRequest('script', 'https://assets.codeur.com/a.js', codeur)).toBe(false);
+    expect(shouldBlockRequest('document', 'https://www.free-work.com/', codeur)).toBe(true);
+    expect(shouldBlockRequest('script', 'https://codeur.com.evil.example/x.js', codeur)).toBe(true);
+    expect(shouldBlockRequest('script', 'https://www.google-analytics.com/a.js', codeur)).toBe(true);
+    expect(shouldBlockRequest('image', 'https://assets.codeur.com/a.png', codeur)).toBe(true);
+  });
+  it('the default stays Free-Work', () => {
+    expect(isAllowedHost('https://www.free-work.com/')).toBe(true);
+    expect(isAllowedHost('https://www.codeur.com/')).toBe(false);
+  });
+});
+
 describe('describeError', () => {
   it('maps a missing browser, keeps other messages short', () => {
     expect(describeError(new Error("Executable doesn't exist at X"))).toBe("Chromium n'est pas installé : npx playwright install chromium");
