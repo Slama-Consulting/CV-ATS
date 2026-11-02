@@ -9,8 +9,6 @@ export const LIMITS = Object.freeze({
   maxTabs: 15,
   maxUrlChars: 2000,
   maxIdChars: 60,
-  maxHosts: 60,
-  maxHostChars: 100,
   /** Same value as MAX_PASTE_CHARS in src/search/parsePaste.ts. */
   maxTextChars: 60000,
   /** "Read" is accepted this long after the user's click on the panel ("arm"). */
@@ -45,18 +43,12 @@ export function validateRequest(raw) {
       return { ok: true, request: { type: 'read', sourceId: raw.sourceId } };
     case 'open': {
       if (!Array.isArray(raw.tabs) || raw.tabs.length === 0 || raw.tabs.length > LIMITS.maxTabs) return { ok: false };
-      if (!Array.isArray(raw.catalogueHosts) || raw.catalogueHosts.length > LIMITS.maxHosts) return { ok: false };
       const tabs = [];
       for (const t of raw.tabs) {
         if (!isRecord(t) || !str(t.sourceId, LIMITS.maxIdChars) || !str(t.url, LIMITS.maxUrlChars)) return { ok: false };
         tabs.push({ sourceId: t.sourceId, url: t.url });
       }
-      const catalogueHosts = [];
-      for (const h of raw.catalogueHosts) {
-        if (!str(h, LIMITS.maxHostChars)) return { ok: false };
-        catalogueHosts.push(h);
-      }
-      return { ok: true, request: { type: 'open', tabs, catalogueHosts } };
+      return { ok: true, request: { type: 'open', tabs } };
     }
     default:
       return { ok: false };

@@ -20,8 +20,8 @@ import {
 export interface ExtensionClient {
   /** `undefined` = no extension on this page. Never rejects. */
   ping(signal?: AbortSignal): Promise<ExtensionInfo | undefined>;
-  /** Opens one tab per address (the extension re-checks every one). Needs a fresh click. */
-  open(tabs: ExtOpenRequestTab[], catalogueHosts: string[], signal?: AbortSignal): Promise<ExtOpenedTab[]>;
+  /** Opens one tab per address (the extension checks every one against its own table of sites and paths). Needs a fresh click. */
+  open(tabs: ExtOpenRequestTab[], signal?: AbortSignal): Promise<ExtOpenedTab[]>;
   /** Tells the extension the user just clicked "read". Needs a fresh click. */
   arm(signal?: AbortSignal): Promise<void>;
   readTab(sourceId: string, signal?: AbortSignal): Promise<ExtTabRead>;
@@ -46,7 +46,7 @@ const READ_STATUSES: ReadonlySet<unknown> = new Set<ExtReadStatus>([
   'loading',
   'closed',
   'no_permission',
-  'off_site',
+  'navigated_away',
   'failed',
   'not_tracked',
 ]);
@@ -116,8 +116,8 @@ export function createExtensionClient(opts: ExtensionClientOptions = {}): Extens
       }
     },
 
-    async open(tabs, catalogueHosts, signal) {
-      const r = await call({ type: 'open', tabs, catalogueHosts }, 'opened', requestTimeoutMs, signal);
+    async open(tabs, signal) {
+      const r = await call({ type: 'open', tabs }, 'opened', requestTimeoutMs, signal);
       if (!Array.isArray(r.tabs)) throw new ExtensionClientError('bad_response');
       const out: ExtOpenedTab[] = [];
       for (const t of r.tabs) {

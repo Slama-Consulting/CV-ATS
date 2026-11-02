@@ -13,7 +13,7 @@ export type ExtReadStatus =
   | 'loading'
   | 'closed'
   | 'no_permission'
-  | 'off_site'
+  | 'navigated_away'
   | 'failed'
   | 'not_tracked';
 

@@ -49,7 +49,7 @@ describe('without an extension', () => {
   });
   it('open rejects with a typed timeout', async () => {
     const c = createExtensionClient({ win: fakeWindow(), requestTimeoutMs: 20 });
-    await expect(c.open([{ sourceId: 'a', url: 'https://x.y/' }], ['x.y'])).rejects.toMatchObject({ kind: 'timeout' });
+    await expect(c.open([{ sourceId: 'a', url: 'https://x.y/' }])).rejects.toMatchObject({ kind: 'timeout' });
   });
   it('an aborted signal rejects at once and detaches', async () => {
     const win = fakeWindow();
@@ -91,7 +91,7 @@ describe('answers are untrusted', () => {
       return { ok: true, type: 'tab', sourceId: p.sourceId, status: 'banana' };
     });
     const c = createExtensionClient({ win });
-    await expect(c.open([{ sourceId: 'a', url: 'https://x.y/' }], [])).rejects.toMatchObject({ kind: 'bad_response' });
+    await expect(c.open([{ sourceId: 'a', url: 'https://x.y/' }])).rejects.toMatchObject({ kind: 'bad_response' });
     await expect(c.readTab('wrongid')).rejects.toMatchObject({ kind: 'bad_response' });
     await expect(c.readTab('notext')).rejects.toMatchObject({ kind: 'bad_response' });
     await expect(c.readTab('b')).rejects.toMatchObject({ kind: 'bad_response' });
@@ -132,12 +132,13 @@ describe('end to end with the real bridge and the real handler (fake chrome)', (
       [
         { sourceId: 'malt', url: 'https://www.malt.fr/s?q=a' },
         { sourceId: 'evil', url: 'https://evil.example/' },
+        { sourceId: 'acct', url: 'https://www.malt.fr/dashboard' },
       ],
-      ['www.malt.fr', 'evil.example'],
     );
     expect(opened).toEqual([
       { sourceId: 'malt', status: 'opened' },
       { sourceId: 'evil', status: 'refused', reason: 'host_not_allowed' },
+      { sourceId: 'acct', status: 'refused', reason: 'path_not_allowed' },
     ]);
     fake.tabs.get(100)!.text = 'Mission Android freelance à Paris, 600 euros par jour, télétravail complet, six mois. '.repeat(5);
     await c.arm();

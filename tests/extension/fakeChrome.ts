@@ -31,7 +31,7 @@ export function makeChrome(opts: { granted?: 'all' | 'none' | string[] } = {}): 
   const chrome = {
     runtime: {
       id: 'ext-id',
-      getManifest: () => ({ content_scripts: [{ matches: ['http://localhost/*', 'http://127.0.0.1/*'] }] }),
+      getManifest: () => ({ content_scripts: [{ matches: ['http://localhost:5173/*', 'http://127.0.0.1:8787/*'] }] }),
     },
     storage: {
       session: {
@@ -90,4 +90,4 @@ export function makeChrome(opts: { granted?: 'all' | 'none' | string[] } = {}): 
   return { chrome, tabs, foreign: new Set(), calls, granted, storage, executed };
 }
 
-export const PANEL_SENDER = { id: 'ext-id', tab: { id: 1 }, frameId: 0, url: 'http://localhost:5173/' };
+export const PANEL_SENDER = { id: 'ext-id', tab: { id: 1 }, frameId: 0, url: 'http://localhost:5173/', origin: 'http://localhost:5173' };

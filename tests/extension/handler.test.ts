@@ -4,7 +4,6 @@ import { LIMITS } from '../../extension/lib/protocol.js';
 import { makeChrome, PANEL_SENDER, type FakeChrome } from './fakeChrome';
 
 const RESULTS = 'Développeur Android freelance Paris 600 euros par jour télétravail complet mission de six mois. '.repeat(20);
-const HOSTS = ['www.malt.fr', 'fr.indeed.com', 'www.linkedin.com'];
 
 function setup(opts: Parameters<typeof makeChrome>[0] = {}) {
   const fake = makeChrome(opts);
@@ -30,7 +29,6 @@ async function openTwo(s: ReturnType<typeof setup>) {
       { sourceId: 'malt', url: 'https://www.malt.fr/s?q=android' },
       { sourceId: 'indeed', url: 'https://fr.indeed.com/jobs?q=android' },
     ],
-    catalogueHosts: HOSTS,
   });
   const [a, b] = [...s.fake.tabs.values()];
   a!.text = RESULTS;
@@ -45,6 +43,8 @@ describe('who may talk to the extension', () => {
     ['a sub-frame', { id: 'ext-id', tab: { id: 1 }, frameId: 3, url: 'http://localhost/' }],
     ['a third-party page', { id: 'ext-id', tab: { id: 1 }, frameId: 0, url: 'https://evil.example/' }],
     ['no sender', undefined],
+    ['another local app (other port)', { id: 'ext-id', tab: { id: 1 }, frameId: 0, url: 'http://localhost:3000/', origin: 'http://localhost:3000' }],
+    ['an origin that disagrees with the address', { id: 'ext-id', tab: { id: 1 }, frameId: 0, url: 'http://localhost:5173/', origin: 'http://localhost:3000' }],
   ])('refuses %s', async (_n, sender) => {
     const s = setup();
     expect(await s.send({ type: 'ping' }, { sender })).toEqual({ ok: false, error: 'forbidden_origin' });
@@ -76,28 +76,27 @@ describe('open', () => {
 
   it('needs a user gesture', async () => {
     const s = setup();
-    const r = await s.send({ type: 'open', tabs: [{ sourceId: 'malt', url: 'https://www.malt.fr/' }], catalogueHosts: HOSTS }, { gesture: false });
+    const r = await s.send({ type: 'open', tabs: [{ sourceId: 'malt', url: 'https://www.malt.fr/' }] }, { gesture: false });
     expect(r).toEqual({ ok: false, error: 'needs_user_gesture' });
     expect(s.fake.tabs.size).toBe(0);
   });
 
-  it('refuses addresses outside the allowlist, the catalogue, https; opens the good ones', async () => {
+  it('refuses addresses outside the extension table (host, path, https); opens the good ones', async () => {
     const s = setup();
     const r = await s.send({
       type: 'open',
       tabs: [
         { sourceId: 'a', url: 'https://evil.example/' },
         { sourceId: 'b', url: 'http://www.malt.fr/' },
-        { sourceId: 'c', url: 'https://www.upwork.com/' }, // allowlisted, not in the catalogue sent
-        { sourceId: 'd', url: 'https://www.malt.fr/ok' },
+        { sourceId: 'c', url: 'https://www.upwork.com/ab/messages/' }, // allowed site, account path
+        { sourceId: 'd', url: 'https://www.malt.fr/s?q=ok' },
         { sourceId: 'd', url: 'https://www.malt.fr/dup' },
       ],
-      catalogueHosts: HOSTS,
     });
     expect(r.tabs).toEqual([
       { sourceId: 'a', status: 'refused', reason: 'host_not_allowed' },
       { sourceId: 'b', status: 'refused', reason: 'not_https' },
-      { sourceId: 'c', status: 'refused', reason: 'host_not_in_catalogue' },
+      { sourceId: 'c', status: 'refused', reason: 'path_not_allowed' },
       { sourceId: 'd', status: 'opened' },
       { sourceId: 'd', status: 'refused', reason: 'duplicate' },
     ]);
@@ -109,7 +108,7 @@ describe('open', () => {
     s.fake.chrome.tabs.create = async () => {
       throw new Error('boom');
     };
-    const r = await s.send({ type: 'open', tabs: [{ sourceId: 'malt', url: 'https://www.malt.fr/' }], catalogueHosts: HOSTS });
+    const r = await s.send({ type: 'open', tabs: [{ sourceId: 'malt', url: 'https://www.malt.fr/' }] });
     expect(r.tabs).toEqual([{ sourceId: 'malt', status: 'failed', reason: 'tab_create' }]);
   });
 });
@@ -152,7 +151,7 @@ describe('read', () => {
   it('forgets the tabs of a previous opening', async () => {
     const s = setup();
     await openTwo(s);
-    await s.send({ type: 'open', tabs: [{ sourceId: 'linkedin', url: 'https://www.linkedin.com/jobs/search/?keywords=a' }], catalogueHosts: HOSTS });
+    await s.send({ type: 'open', tabs: [{ sourceId: 'linkedin', url: 'https://www.linkedin.com/jobs/search/?keywords=a' }] });
     await s.send({ type: 'arm' });
     expect((await s.send({ type: 'read', sourceId: 'malt' })).status).toBe('not_tracked');
   });
@@ -174,21 +173,47 @@ describe('read', () => {
     expect(s.fake.executed).toEqual([]);
   });
 
-  it('stops when the tab went to another site (redirect), and reads nothing', async () => {
+  it('reports navigated_away and reads nothing when the tab left the allowed host or path', async () => {
     const s = setup();
     await openTwo(s);
     s.fake.tabs.get(100)!.url = 'https://accounts.google.com/signin';
-    s.fake.tabs.get(101)!.url = 'http://fr.indeed.com/downgraded';
+    s.fake.tabs.get(101)!.url = 'http://fr.indeed.com/jobs/downgraded';
     await s.send({ type: 'arm' });
-    expect((await s.send({ type: 'read', sourceId: 'malt' })).status).toBe('off_site');
-    expect((await s.send({ type: 'read', sourceId: 'indeed' })).status).toBe('off_site');
+    expect((await s.send({ type: 'read', sourceId: 'malt' })).status).toBe('navigated_away');
+    expect((await s.send({ type: 'read', sourceId: 'indeed' })).status).toBe('navigated_away');
     expect(s.fake.executed).toEqual([]);
   });
 
-  it('a tab that stays on the same site but moves to a login page is a login wall, text withheld', async () => {
+  it.each([
+    'https://www.malt.fr/login',
+    'https://www.malt.fr/dashboard/messages',
+    'https://login.malt.fr/s',
+    'https://www.linkedin.com/jobs/search/?keywords=a', // another site than the one opened
+  ])('the tab moved to %s: not read, text withheld', async (url) => {
     const s = setup();
     await openTwo(s);
-    s.fake.tabs.get(100)!.url = 'https://www.malt.fr/login';
+    s.fake.tabs.get(100)!.url = url;
+    await s.send({ type: 'arm' });
+    const r = await s.send({ type: 'read', sourceId: 'malt' });
+    expect(r.status).toBe('navigated_away');
+    expect(r.text).toBeUndefined();
+    expect(s.fake.executed).toEqual([]);
+  });
+
+  it('re-checks the address on every read: a tab that comes back to a results page is read again', async () => {
+    const s = setup();
+    await openTwo(s);
+    await s.send({ type: 'arm' });
+    s.fake.tabs.get(100)!.url = 'https://www.malt.fr/account';
+    expect((await s.send({ type: 'read', sourceId: 'malt' })).status).toBe('navigated_away');
+    s.fake.tabs.get(100)!.url = 'https://www.malt.fr/s?q=android';
+    expect((await s.send({ type: 'read', sourceId: 'malt' })).status).toBe('read');
+  });
+
+  it('a login wall found by the text on an allowed results address is still reported, text withheld', async () => {
+    const s = setup();
+    await openTwo(s);
+    s.fake.tabs.get(100)!.text = 'Connectez-vous pour voir les résultats.';
     await s.send({ type: 'arm' });
     const r = await s.send({ type: 'read', sourceId: 'malt' });
     expect(r.status).toBe('login_wall');

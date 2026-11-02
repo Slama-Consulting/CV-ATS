@@ -7,7 +7,7 @@
 //  - it makes no request of its own, never navigates, clicks, scrolls, fills a form,
 //    logs in, or touches cookies or credentials.
 
-import { allPermissionPatterns, allowedSiteOf, checkOpenUrl, hostInList, matchesPanelOrigin, permissionPattern } from './hosts.js';
+import { allPermissionPatterns, checkPageUrl, matchesPanelOrigin, permissionPattern } from './hosts.js';
 import { LIMITS, PROTOCOL_VERSION, validateRequest } from './protocol.js';
 import { capText, classifyPage, readPageText } from './text.js';
 
@@ -32,11 +32,23 @@ export function createHandler({ chrome, now = () => Date.now(), sleep = (ms) => 
     return scripts.flatMap((s) => s.matches ?? []);
   }
 
-  /** The message must come from OUR bridge, running in the top frame of a panel page. */
+  /**
+   * The message must come from OUR bridge, in the top frame of a panel page. The origin is
+   * checked exactly (scheme, host AND port), twice: the one Chrome reports (sender.origin) and
+   * the one of the page address. The allowed origins are the manifest's content-script matches.
+   */
   function senderOk(sender) {
     if (!sender || sender.id !== chrome.runtime.id) return false;
     if (!sender.tab || (sender.frameId !== undefined && sender.frameId !== 0)) return false;
-    return typeof sender.url === 'string' && matchesPanelOrigin(sender.url, panelPatterns());
+    if (typeof sender.url !== 'string') return false;
+    let origin;
+    try {
+      origin = new URL(sender.url).origin;
+    } catch {
+      return false;
+    }
+    if (sender.origin !== undefined && sender.origin !== origin) return false;
+    return matchesPanelOrigin(origin + '/', panelPatterns());
   }
 
   async function ping() {
@@ -60,7 +72,7 @@ export function createHandler({ chrome, now = () => Date.now(), sleep = (ms) => 
         continue;
       }
       seen.add(t.sourceId);
-      const check = checkOpenUrl(t.url, request.catalogueHosts);
+      const check = checkPageUrl(t.url);
       if (!check.ok) {
         results.push({ sourceId: t.sourceId, status: 'refused', reason: check.reason });
         continue;
@@ -69,7 +81,7 @@ export function createHandler({ chrome, now = () => Date.now(), sleep = (ms) => 
         // Like "open all bookmarks": a background tab, the page you are on stays in front.
         const tab = await chrome.tabs.create({ url: check.url, active: false });
         if (!tab || typeof tab.id !== 'number') throw new Error('no tab id');
-        tracked[t.sourceId] = { tabId: tab.id, host: check.host, hosts: request.catalogueHosts };
+        tracked[t.sourceId] = { tabId: tab.id, site: check.site };
         results.push({ sourceId: t.sourceId, status: 'opened' });
       } catch {
         results.push({ sourceId: t.sourceId, status: 'failed', reason: 'tab_create' });
@@ -98,11 +110,9 @@ export function createHandler({ chrome, now = () => Date.now(), sleep = (ms) => 
     const entry = state.tabs[request.sourceId];
     if (!entry) return tabResult(request.sourceId, 'not_tracked');
 
-    const site = allowedSiteOf(entry.host);
-    if (!site) return tabResult(request.sourceId, 'off_site');
     let granted = false;
     try {
-      granted = await chrome.permissions.contains({ origins: [permissionPattern(site)] });
+      granted = await chrome.permissions.contains({ origins: [permissionPattern(entry.site)] });
     } catch {
       granted = false;
     }
@@ -119,15 +129,10 @@ export function createHandler({ chrome, now = () => Date.now(), sleep = (ms) => 
         return tabResult(request.sourceId, 'closed');
       }
       if (!tab) return tabResult(request.sourceId, 'closed');
-      let host = '';
-      try {
-        const u = new URL(tab.url ?? '');
-        if (u.protocol !== 'https:') throw new Error('not https');
-        host = u.hostname;
-      } catch {
-        return tabResult(request.sourceId, 'off_site');
-      }
-      if (!allowedSiteOf(host) || !hostInList(host, entry.hosts)) return tabResult(request.sourceId, 'off_site');
+      // Host AND path are checked against the extension's own table every time: a tab that was
+      // redirected, navigated by the user, or sent to a login page is not read.
+      const where = checkPageUrl(tab.url ?? '');
+      if (!where.ok || where.site !== entry.site) return tabResult(request.sourceId, 'navigated_away');
       if (tab.status === 'complete') break;
       if (now() >= deadline) return tabResult(request.sourceId, 'loading');
       await sleep(LIMITS.loadPollMs);

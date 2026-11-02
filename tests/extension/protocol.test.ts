@@ -14,8 +14,8 @@ describe('validateRequest', () => {
     expect(validateRequest({ type: 'read', sourceId: 'malt', x: 1 })).toEqual({ ok: true, request: { type: 'read', sourceId: 'malt' } });
   });
   it('accepts a well-formed open', () => {
-    const r = validateRequest({ type: 'open', tabs: [{ sourceId: 'a', url: 'https://malt.fr/', extra: 1 }], catalogueHosts: ['malt.fr'] });
-    expect(r).toEqual({ ok: true, request: { type: 'open', tabs: [{ sourceId: 'a', url: 'https://malt.fr/' }], catalogueHosts: ['malt.fr'] } });
+    const r = validateRequest({ type: 'open', tabs: [{ sourceId: 'a', url: 'https://malt.fr/', extra: 1 }] });
+    expect(r).toEqual({ ok: true, request: { type: 'open', tabs: [{ sourceId: 'a', url: 'https://malt.fr/' }] } });
   });
   it.each([
     [null],
@@ -27,15 +27,12 @@ describe('validateRequest', () => {
     [{ type: 'read', sourceId: '' }],
     [{ type: 'read', sourceId: 5 }],
     [{ type: 'read', sourceId: 'x'.repeat(61) }],
-    [{ type: 'open', tabs: [], catalogueHosts: [] }],
-    [{ type: 'open', tabs: 'x', catalogueHosts: [] }],
-    [{ type: 'open', tabs: [{ sourceId: 'a' }], catalogueHosts: [] }],
-    [{ type: 'open', tabs: [{ sourceId: 'a', url: 5 }], catalogueHosts: [] }],
-    [{ type: 'open', tabs: [{ sourceId: 'a', url: 'https://x.y/' + 'a'.repeat(LIMITS.maxUrlChars) }], catalogueHosts: [] }],
-    [{ type: 'open', tabs: [{ sourceId: 'a', url: 'https://malt.fr/' }], catalogueHosts: [5] }],
-    [{ type: 'open', tabs: [{ sourceId: 'a', url: 'https://malt.fr/' }] }],
-    [{ type: 'open', tabs: Array.from({ length: LIMITS.maxTabs + 1 }, (_, i) => ({ sourceId: `s${i}`, url: 'https://malt.fr/' })), catalogueHosts: [] }],
-    [{ type: 'open', tabs: [{ sourceId: 'a', url: 'https://malt.fr/' }], catalogueHosts: Array.from({ length: LIMITS.maxHosts + 1 }, () => 'a.fr') }],
+    [{ type: 'open', tabs: [] }],
+    [{ type: 'open', tabs: 'x' }],
+    [{ type: 'open', tabs: [{ sourceId: 'a' }] }],
+    [{ type: 'open', tabs: [{ sourceId: 'a', url: 5 }] }],
+    [{ type: 'open', tabs: [{ sourceId: 'a', url: 'https://x.y/' + 'a'.repeat(LIMITS.maxUrlChars) }] }],
+    [{ type: 'open', tabs: Array.from({ length: LIMITS.maxTabs + 1 }, (_, i) => ({ sourceId: `s${i}`, url: 'https://malt.fr/' })) }],
   ])('refuses %j', (raw) => {
     expect(validateRequest(raw).ok).toBe(false);
   });
