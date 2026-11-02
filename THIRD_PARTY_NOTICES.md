@@ -33,7 +33,40 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## 2. Runtime dependencies
+## 2. career-ops (evaluation flow and rules, adapted)
+
+The offer evaluation of the "Find missions" feature is adapted from
+[career-ops](https://github.com/santifer/career-ops) by Santiago Fernández de Valderrama, released under the MIT license.
+What was adapted is the method, rewritten for this site: the evaluation flow (rule score first, full report afterwards), the
+structure of the A-G report (`modes/oferta.md`), the score rules (remote and day-rate tiers, `modes/_profile.md`) and the
+cover-letter rules. No code was copied from career-ops: the prompts, the rules and the code of this site are written here.
+The license text below is copied verbatim from `career-ops/LICENSE`.
+
+```text
+MIT License
+
+Copyright (c) 2026 Santiago Fernández de Valderrama
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## 3. Runtime dependencies
 
 Licenses are those declared in each package's `package.json` (installed versions, from `package-lock.json`).
 
@@ -45,6 +78,7 @@ Licenses are those declared in each package's `package.json` (installed versions
 | `pdfjs-dist` | 6.4.299 | Apache-2.0 | PDF text extraction and page rendering (library and worker). |
 
 Development-only tools (vite, vitest, typescript, jsdom, docx, pdf-lib) are not shipped in `dist/`.
+The local engine (`engine/`) is not shipped in `dist/` either: see section 4.
 
 ### Transitive dependencies
 
@@ -327,4 +361,46 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
       of your accepting any such warranty or additional liability.
 
    END OF TERMS AND CONDITIONS
+```
+
+## 4. Local engine (`engine/`, not part of `dist/`)
+
+The optional local engine is a separate package (`engine/package.json`) that the user installs and runs on their own computer.
+Nothing of it is in the built site. Its only runtime dependency is Playwright; the declared licenses are those of the installed
+packages (`engine/package-lock.json`).
+
+| Package | Version | License (declared) | Notes |
+| --- | --- | --- | --- |
+| `playwright` | 1.64.1 | Apache-2.0 | Drives the Chromium used to read Free-Work. |
+| `playwright-core` | 1.64.1 | Apache-2.0 | Installed with `playwright`. |
+
+Development-only tools of the engine, not shipped: `tsx` 4.23.15 (MIT), `typescript` 6.0.3 (Apache-2.0), `vitest` 5.0.5 (MIT),
+`@types/node` 24.19.2 (MIT). Their own dependencies are not listed here.
+
+### playwright (Apache-2.0)
+
+The license file is the standard Apache License, Version 2.0 (the full text is reproduced above under pdfjs-dist). Its `NOTICE` file and
+the appendix at the end of its `LICENSE` read as follows, copied verbatim:
+
+```text
+Playwright
+Copyright (c) Microsoft Corporation
+
+This software contains code derived from the Puppeteer project (https://github.com/puppeteer/puppeteer),
+available under the Apache 2.0 license (https://github.com/puppeteer/puppeteer/blob/master/LICENSE).
+
+   Portions Copyright (c) Microsoft Corporation.
+   Portions Copyright 2017 Google Inc.
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
 ```

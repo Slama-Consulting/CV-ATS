@@ -305,7 +305,7 @@ describe('a11y: language and credit', () => {
     expect(document.documentElement.lang).toBe('fr');
   });
 
-  it('credits Alex Chen (@nocodealex), MIT in the footer, in both languages', () => {
+  it('credits Alex Chen (@nocodealex) and Santiago Fernández de Valderrama, MIT in the footer, in both languages', () => {
     const root = mount();
     for (const l of ['fr', 'en'] as const) {
       $<HTMLButtonElement>(root, `[data-lang="${l}"]`).click();
@@ -313,6 +313,8 @@ describe('a11y: language and credit', () => {
       expect(footer).toContain('Alex Chen (@nocodealex)');
       expect(footer).toContain('MIT');
       expect(footer).toContain('/hiring-panel');
+      expect(footer).toContain('career-ops');
+      expect(footer).toContain('Santiago Fernández de Valderrama');
     }
   });
 

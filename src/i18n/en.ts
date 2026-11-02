@@ -431,7 +431,7 @@ export const en: Record<string, string> = {
   'ui.editor.confirmTodo': '{n} [TO COMPLETE] item(s) remain in the CV. Export anyway?',
   'ui.editor.back': 'Back to results',
 
-  'ui.footer.credit': 'Based on /hiring-panel by Alex Chen (@nocodealex), MIT license.',
+  'ui.footer.credit': 'Based on /hiring-panel by Alex Chen (@nocodealex) and career-ops by Santiago Fernández de Valderrama, MIT license.',
   'ui.footer.privacy': 'Your CV stays in your browser. Only the call to the Claude API, with your key, sends it to Anthropic.',
 
   // --- Function 2: CV after a model ---

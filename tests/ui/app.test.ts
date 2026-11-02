@@ -629,11 +629,13 @@ describe('model CV tab', () => {
 });
 
 describe('footer', () => {
-  it('credits hiring-panel and states the privacy line', () => {
+  it('credits hiring-panel and career-ops and states the privacy line', () => {
     const h = mount();
     const footer = $(h.root, 'footer');
     expect(footer.textContent).toMatch(/hiring-panel/);
     expect(footer.textContent).toMatch(/Alex Chen/);
+    expect(footer.textContent).toMatch(/career-ops/);
+    expect(footer.textContent).toMatch(/Santiago Fernández de Valderrama/);
     expect(footer.textContent).toMatch(/MIT/);
   });
 });
