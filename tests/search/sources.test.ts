@@ -55,11 +55,18 @@ describe('DEFAULT_SOURCES', () => {
     }
   });
 
-  it('exactly Free-Work is an engine (decision of Walid, engine/SOURCES.md); every other site is a link', () => {
-    expect(DEFAULT_SOURCES.filter((s) => s.kind === 'engine').map((s) => s.label)).toEqual(['Free-Work']);
-    for (const l of ['LinkedIn', 'APEC', 'Upwork', 'Indeed', 'Comet', 'Welcome to the Jungle']) {
+  it('exactly Free-Work and Codeur.com are engines (engine/SOURCES.md); every other site is a link', () => {
+    expect(DEFAULT_SOURCES.filter((s) => s.kind === 'engine').map((s) => s.label)).toEqual(['Free-Work', 'Codeur.com']);
+    for (const l of ['LinkedIn', 'APEC', 'Upwork', 'Indeed', 'Comet', 'Welcome to the Jungle', 'LeHibou', 'FreelanceRepublik']) {
       expect(DEFAULT_SOURCES.find((s) => s.label === l)?.kind).toBe('link');
     }
+  });
+
+  it('Codeur.com has no search template (the engine filters locally; robots.txt forbids query strings) but keeps its list page', () => {
+    const c = DEFAULT_SOURCES.find((s) => s.label === 'Codeur.com')!;
+    expect(c.id).toBe('codeur');
+    expect(c.urlTemplate).toBeUndefined();
+    expect(c.homeUrl).toBe('https://www.codeur.com/projects');
   });
 
   it('Free-Work keeps its link template (the page can still open it)', () => {

@@ -29,10 +29,13 @@ function frozen(list: LinkSource[]): readonly LinkSource[] {
   return Object.freeze(list.map((s) => Object.freeze({ ...s })));
 }
 
-// kind is 'link' everywhere except Free-Work: by decision of Walid (2026-11-01, personal
-// use, the risk of the site's terms is his) the local engine reads Free-Work only.
-// APEC (terms forbid robots), Upwork, LinkedIn and the rest stay links
-// (engine/SOURCES.md).
+// kind is 'link' everywhere except Free-Work and Codeur.com. Free-Work: by decision of
+// Walid (2026-11-01, personal use, the risk of the site's terms is his). Codeur.com
+// (2026-11-02): its terms do not forbid robots and its public list needs no login; the
+// engine reads only /projects?page=N (robots.txt) and filters the keywords locally, hence
+// no urlTemplate. APEC (terms forbid robots), FreelanceRepublik (terms forbid robots),
+// LeHibou (Cloudflare challenge), Comet (no public list), Upwork, LinkedIn and the rest
+// stay links (engine/SOURCES.md).
 export const DEFAULT_SOURCES: readonly LinkSource[] = frozen([
   { id: 'free-work', label: 'Free-Work', kind: 'engine', freelance: true, urlTemplate: 'https://www.free-work.com/fr/tech-it/jobs?query={mots}&contracts=contractor' },
   // APEC: motsCles redirects to q; see engine/SOURCES.md
@@ -41,7 +44,7 @@ export const DEFAULT_SOURCES: readonly LinkSource[] = frozen([
   { id: 'creme-de-la-creme', label: 'Crème de la Crème', kind: 'link', freelance: true, homeUrl: 'https://www.cremedelacreme.io/' },
   { id: 'freelancerepublik', label: 'FreelanceRepublik', kind: 'link', freelance: true, homeUrl: 'https://www.freelancerepublik.com/' },
   { id: 'lehibou', label: 'LeHibou', kind: 'link', freelance: true, homeUrl: 'https://www.lehibou.com/recherche/annonces' },
-  { id: 'codeur', label: 'Codeur.com', kind: 'link', freelance: true, homeUrl: 'https://www.codeur.com/projects' },
+  { id: 'codeur', label: 'Codeur.com', kind: 'engine', freelance: true, homeUrl: 'https://www.codeur.com/projects' },
   { id: 'pylote', label: 'Pylote', kind: 'link', freelance: true, homeUrl: 'https://pylote.io/' },
   { id: 'upwork', label: 'Upwork', kind: 'link', freelance: true, urlTemplate: 'https://www.upwork.com/nx/search/jobs/?q={mots}' },
   { id: 'malt', label: 'Malt', kind: 'link', freelance: true, homeUrl: 'https://www.malt.fr/' },
