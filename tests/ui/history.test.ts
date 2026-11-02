@@ -178,6 +178,61 @@ describe('history in the app', () => {
     expect(loadHistory(store)).toHaveLength(0);
   });
 
+  it('R12: "Tout effacer" also removes every cvpanel.search.* key (settings, added sites, older runs), nothing else', () => {
+    addEntry(store, entry('a'));
+    window.localStorage.setItem('cvpanel.search.profile', '{"titles":["Dev"]}');
+    window.localStorage.setItem('cvpanel.search.sources', '[]');
+    window.localStorage.setItem('cvpanel.search.runs', '[]');
+    window.localStorage.setItem('cvpanel.apiKey', 'sk-kept');
+    window.localStorage.setItem('cvpanel.historyOn', '0');
+    window.localStorage.setItem('other.app', 'x');
+    mount();
+    q('#history-link')!.click();
+    q<HTMLButtonElement>('#history-clear')!.click();
+    expect(Object.keys(window.localStorage).sort()).toEqual(['cvpanel.apiKey', 'cvpanel.historyOn', 'other.app']);
+  });
+
+  it('R12: "Tout effacer" is offered when only search settings are stored', () => {
+    window.localStorage.setItem('cvpanel.search.profile', '{}');
+    mount();
+    q('#history-link')!.click();
+    expect(q('#history-empty')).not.toBeNull();
+    q<HTMLButtonElement>('#history-clear')!.click();
+    expect(window.localStorage.getItem('cvpanel.search.profile')).toBeNull();
+    // nothing left to erase: the button is gone after the refresh
+    expect(q('#history-clear')).toBeNull();
+  });
+
+  it('R12: a refused confirmation erases nothing', () => {
+    window.localStorage.setItem('cvpanel.search.profile', '{}');
+    root = document.createElement('div');
+    document.body.appendChild(root);
+    app = createApp(root, { mountScene: () => ({ handle() {}, destroy() {} }), confirm: () => false, storage: () => window.localStorage });
+    q('#history-link')!.click();
+    q<HTMLButtonElement>('#history-clear')!.click();
+    expect(window.localStorage.getItem('cvpanel.search.profile')).toBe('{}');
+  });
+
+  it('R12: unticking the history leaves no saved search run (an older one is removed), settings stay', () => {
+    window.localStorage.setItem('cvpanel.search.runs', '[{"id":"old"}]');
+    window.localStorage.setItem('cvpanel.search.profile', '{}');
+    mount();
+    q('#history-link')!.click();
+    const box = q<HTMLInputElement>('#history-on')!;
+    box.checked = false;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(Object.keys(window.localStorage).sort()).toEqual(['cvpanel.historyOn', 'cvpanel.search.profile']);
+    expect(q('#history-empty')!.textContent).toBe('L’historique est désactivé : aucune analyse n’est enregistrée.');
+  });
+
+  it('R12: the privacy text says what is kept and what never is', () => {
+    mount();
+    q('#history-link')!.click();
+    expect(q('.screen--history .card .hint')!.textContent).toBe(
+      'Enregistré uniquement dans ce navigateur, sur cet appareil : aucun serveur ne le reçoit. Historique coché, chaque analyse garde le CV réécrit, les scores, les défauts et l’intitulé de l’offre. « Trouver des missions » ne garde que vos réglages de recherche (intitulés, contrat, tarif, télétravail, sites cochés et sites ajoutés). Jamais gardés : votre CV d’origine, ni le CV, les offres, les rapports et les dossiers de « Trouver des missions ». « Tout effacer » efface aussi les réglages de recherche. Sur un ordinateur partagé, décochez ou effacez.',
+    );
+  });
+
   it('renders offer text as text, never as markup', () => {
     addEntry(store, entry('x', { offer: '<img src=x onerror=alert(1)>' }));
     mount();

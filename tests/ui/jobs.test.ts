@@ -804,7 +804,7 @@ describe('screen 3: the animated search and the paste panel', () => {
     expect(sourceLabel(customId)).toBe(customId); // destroy
   });
 
-  it('a successful search is saved, summarised, and "Voir les offres" lists the hostile titles as text, sorted', async () => {
+  it('R12: a successful search is NOT saved (no cvpanel.search.runs), summarised, and "Voir les offres" lists the hostile titles as text, sorted', async () => {
     const hostile = '<img src=x onerror=alert(1)>';
     const result: SearchResult = {
       listings: [S(L(1, { title: hostile }), 4.2), S(L(2, { title: 'Tech Lead Android' }), 3.1)],
@@ -816,9 +816,9 @@ describe('screen 3: the animated search and the paste panel', () => {
     await toTitles(h);
     launch(h);
     await flush();
-    const runs = JSON.parse(window.localStorage.getItem(RUNS_KEY)!) as { listings: ScoredListing[] }[];
-    expect(runs).toHaveLength(1);
-    expect(runs[0]!.listings.map((s) => s.listing.title)).toEqual([hostile, 'Tech Lead Android']);
+    expect(window.localStorage.getItem(RUNS_KEY)).toBeNull();
+    // Only settings are written by a whole search: the profile (and no run, no listing).
+    expect(Object.keys(window.localStorage).sort()).toEqual([PROFILE_KEY]);
     expect($(h.root, '#jobs-summary-msg').textContent).toBe('Recherche terminée : 2 offre(s) retenue(s).');
     $<HTMLButtonElement>(h.root, '#jobs-see-offers').click();
     expect(document.querySelectorAll('img')).toHaveLength(0);

@@ -16,7 +16,6 @@ import { estimateSearchCostRangeEur, runSearch, type SearchResult } from '../sea
 import { loadProfile, saveProfile, validateProfile } from '../search/profile';
 import { buildReport, estimateReportCostEur } from '../search/report';
 import { DEFAULT_SOURCES, loadCustomSources, saveCustomSources, type LinkSource } from '../search/sources';
-import { saveSearch, type SavedSearch } from '../search/store';
 import type { Listing } from '../search/types';
 import { estimateTitlesCostEur, suggestTitles, suggestTitlesWithAi } from '../search/titles';
 import { AiError, type AiErrorKind, type ExtractedDoc, type Lang, type Offer } from '../types';
@@ -24,7 +23,7 @@ import { focusHeading, h } from './dom';
 import { currentCvText, formatEur, loadCvFile, oversizeCv, resolveCvInput } from './cvInput';
 import { countPlaceholders, renderMarkdown } from './markdown';
 import { exportPdf } from './pdfExport';
-import { addEntry, clearHistory, historyEnabled, loadHistory, offerLabel, removeEntry, setHistoryEnabled } from './history';
+import { addEntry, clearHistory, clearSearchData, hasSearchData, historyEnabled, loadHistory, offerLabel, removeEntry, setHistoryEnabled } from './history';
 import { renderEditor } from './screens/editor';
 import { renderHistory } from './screens/history';
 import { renderInput, type InputView } from './screens/input';
@@ -358,7 +357,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
 
   function buildHistory(): ScreenView {
     const refresh = () => show('history', false);
-    return renderHistory(loadHistory(storage), historyEnabled(storage), {
+    return renderHistory(loadHistory(storage), historyEnabled(storage), hasSearchData(storage), {
       open: openEntry,
       remove: (id) => {
         removeEntry(storage, id);
@@ -367,6 +366,8 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
       clearAll: () => {
         if (deps.confirm(t('ui.history.clearConfirm'))) {
           clearHistory(storage);
+          // R12: the search settings and added sites are erased with the history.
+          clearSearchData(storage);
           refresh();
         }
       },
@@ -919,9 +920,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
           j.dossiers = {};
           j.offersUi = freshOffersUi();
           reportErrors.clear();
-          // Kept so that a report written later updates this very entry.
-          lastSaved = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, at: Date.now(), profile, listings: result.listings };
-          saveSearch(storage, lastSaved);
+          // R12: a search is never written to storage (listings and reports stay in memory).
           v.showSummary(summaryOf(result, catalogue, profile.titles), {
             offers: result.listings.length > 0 ? () => show('offers') : undefined,
             restart: restartSearch,
@@ -946,7 +945,6 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
   /** One request per listing id at most; every entry is aborted when the screen is left. */
   const reportAbort = new Map<string, AbortController>();
   const reportErrors = new Map<string, AiErrorKind>();
-  let lastSaved: SavedSearch | undefined;
 
   function abortReports(): void {
     for (const ac of reportAbort.values()) ac.abort();
@@ -1005,8 +1003,6 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
       const text = await deps.buildReport(client, j.cvText, scored.listing, scored.rule, j.profile, state.outLang, ac.signal);
       if (ac.signal.aborted) return;
       scored.report = text;
-      // The saved search shares these listing objects: saving again keeps the report.
-      if (lastSaved) saveSearch(storage, lastSaved);
     } catch (e) {
       if (ac.signal.aborted) return;
       // Only the kind is shown: server messages may echo request details.

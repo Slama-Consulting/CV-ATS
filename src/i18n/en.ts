@@ -410,17 +410,18 @@ export const en: Record<string, string> = {
 
   'ui.history.link': 'History',
   'ui.history.title': 'History',
-  'ui.history.privacy': 'Saved only in this browser, on this device: no server receives it. Only the rewritten CV, the scores, the flaws and the offer title are kept, never your original CV. On a shared computer, untick this or clear it.',
+  'ui.history.privacy':
+    'Saved only in this browser, on this device: no server receives it. With history ticked, each analysis keeps the rewritten CV, the scores, the flaws and the offer title. “Find missions” keeps only your search settings (titles, contract, rate, remote work, ticked sites and sites you added). Never kept: your original CV, nor the CV, listings, reports and dossiers of “Find missions”. “Clear all” also erases the search settings. On a shared computer, untick this or clear it.',
   'ui.history.enable': 'Save my analysis history on this device',
   'ui.history.empty': 'No analysis saved yet. The next one will appear here.',
-  'ui.history.emptyOff': 'History is turned off: nothing is saved.',
+  'ui.history.emptyOff': 'History is turned off: no analysis is saved.',
   'ui.history.noOffer': 'Untitled offer',
   'ui.history.scores': 'Score {before} → {after} out of 100 ({tag})',
   'ui.history.scoreOnly': 'Score {score} out of 100 ({tag}), no rewritten CV',
   'ui.history.open': 'Open',
   'ui.history.remove': 'Delete',
   'ui.history.clear': 'Clear all',
-  'ui.history.clearConfirm': 'Erase all history in this browser?',
+  'ui.history.clearConfirm': 'Erase all history and search settings in this browser?',
   'ui.history.back': 'Back',
 
   'ui.editor.title': 'Edit your CV',

@@ -36,7 +36,7 @@ What runs locally, always: text extraction from PDF and DOCX (pdf.js, mammoth), 
 ## Privacy model
 
 - The site is static files. There is no server of ours, no database, no analytics, no cookie. (The optional local engine is a server on your own computer, not ours: see Find missions.)
-- The CV, the offer and the documents written from them (rewritten CV, tailored CVs, letters) live in memory and disappear when you close or reload the page. The "Find missions" tab does keep some settings and search results in this browser's `localStorage`: see [What is stored in the browser](#what-is-stored-in-the-browser).
+- The CV, the offer and the documents written from them (rewritten CV, tailored CVs, letters) live in memory and disappear when you close or reload the page, except the rewritten CV of an analysis, which the Analyze history keeps (on by default, can be turned off). The "Find missions" tab keeps only its settings (no CV, no listing, no report, no dossier) in this browser's `localStorage`: see [What is stored in the browser](#what-is-stored-in-the-browser).
 - Your API key is kept in memory only. It is written to `localStorage` only if you tick "remember", and is removed when you untick it or empty the field.
 - In full mode the CV leaves the browser to `api.anthropic.com`, with your own key, and nowhere else. Anthropic's own terms apply to that call.
 - The job-offer link field is never fetched: paste the text of the offer.
@@ -75,14 +75,13 @@ Third tab. It looks for job listings that match your CV, scores them, and writes
 
 In `localStorage`, under keys that start with `cvpanel.` (every value read back is validated, and a blocked or full storage is tolerated: the app then works without memory):
 
-- `cvpanel.search.profile`: the settings of screen 2 (titles, contract, rate floor, remote scale, zone, ticked sources).
+- `cvpanel.search.profile`: the settings of screen 2 (titles, contract, rate floor, remote scale, ticked sources, plus the zone value kept for the engine, see Known limits). Written when you confirm a search.
 - `cvpanel.search.sources`: the sites you added by hand (name and search address).
-- `cvpanel.search.runs`: the 10 latest searches: the profile used and the scored listings (200 at most per search; description cut to 1500 characters; report text, if any, cut to 8000 characters). A report discusses the match between a listing and your CV, so it can repeat facts from your CV; the CV text itself is not stored.
-- `cvpanel.history`: the existing Analyze history, unchanged (opt-in toggle in the History screen).
+- `cvpanel.history`: the Analyze history (rewritten CV, scores, flaws and offer title of each analysis), on by default and can be turned off in the History screen.
 
-**Never stored:** the CV text, the tailored CVs and the letters (they disappear when you close or reload the page), and your key unless you tick "remember".
+The two `cvpanel.search.*` keys are settings, not results: **no search is stored.** The listings, the reports, the tailored CVs and the letters stay in memory and disappear when you close or reload the page. **Never stored:** the CV text (of either tab), the listings, the reports, the dossiers, and your key unless you tick "remember".
 
-There is currently no screen to read or delete the three `cvpanel.search.*` keys, and the History screen's "Clear all" only clears `cvpanel.history`. To erase them, clear the site data of the page in your browser.
+The History screen's "Clear all" erases the history **and every `cvpanel.search.*` key** (settings and added sites), after a confirmation; it is offered as soon as one of them exists. Turning the history off saves no further analysis; it does not erase the search settings (use "Clear all"). Earlier builds of this branch wrote the searches to `cvpanel.search.runs`; that key is no longer written or read, and "Clear all" or turning the history off removes it. (`src/search/store.ts` still holds the code for saved searches, unused in lot 1, kept for lot 2.)
 
 ### Sites
 
@@ -179,7 +178,7 @@ Connect the repository (or drag the `dist/` folder into Netlify Drop). Build com
 - **Find missions: scores are estimates from local rules.** Skills match (from the built-in lexicon), remote policy and daily rate, combined with fixed weights. A missing rate or remote policy is marked unknown, not penalised. A permanent-contract or annual-salary listing is capped at "Pass" for a freelance profile. In a pasted page read by the model, the rate, the contract and the remote policy are kept only if the quoted passage of the page supports them; otherwise they are marked unknown.
 - **Find missions: the paste reading depends on the model.** With a key, the model splits a pasted results page into offers (60 000 characters read at most, 8000 output tokens); each offer must quote the page or it is dropped. A page that is not a list of offers gives zero offers. Without a key, one offer per paste.
 - **Find missions: tables in reports are a subset.** The Markdown preview supports pipe tables with at most 20 columns, 2000 cells per table and 5000 cells per document; beyond that the lines stay paragraphs.
-- **Find missions: at most 32 sources in a profile** (12 in the catalogue plus 20 you add), 10 titles, and 10 saved searches of 200 listings. A report is cut to 8000 characters in the copy kept in the browser when the search is saved again.
+- **Find missions: at most 32 sources in a profile** (12 in the catalogue plus 20 you add), and 10 titles. Searches are not saved: a reload loses the listings and the reports.
 - **Find missions: the engine reads one site, one search at a time.** It takes the first 3 titles at most, and 3 results pages in all, so with several titles each gets fewer pages. A new search can wait up to 5 seconds for the previous one to stop.
 - **Find missions: the animation does not relabel during a search.** If you switch the language while a search runs, the labels of the office scene are not redrawn in the new language.
 - **Find missions: cancelling a dossier loses the work in flight.** Leaving the dossiers screen (including to open the History) cancels the requests being made; texts already written and your edits are kept in memory, but a cancelled request must be started again and may be billed again. "Retry" asks the model for both documents again (the same cost) and keeps the part that was already written.

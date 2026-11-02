@@ -872,11 +872,9 @@ describe('in the app: the on-demand report', () => {
     expect(shown.querySelector('button')).toBeNull();
     // the other row is still pending
     expect($(rowBy(h.root, 'Archi'), '.offer__report').getAttribute('aria-busy')).toBe('true');
-    // kept in the saved search
-    const runs = JSON.parse(window.localStorage.getItem(RUNS_KEY)!) as { listings: ScoredListing[] }[];
-    expect(runs).toHaveLength(1);
-    expect(runs[0]!.listings.find((s) => s.listing.id === 'a:1')!.report).toBe(REPORT);
-    expect(runs[0]!.listings.find((s) => s.listing.id === 'd:4')!.report).toBeUndefined();
+    // R12: kept in memory only, never in the browser storage
+    expect(window.localStorage.getItem(RUNS_KEY)).toBeNull();
+    expect(Object.values(window.localStorage).some((v) => String(v).includes('Résumé du rôle'))).toBe(false);
   });
 
   it('a report that is already stored is shown without any call', async () => {
@@ -937,8 +935,7 @@ describe('in the app: the on-demand report', () => {
     await flush();
     $<HTMLButtonElement>(h.root, '#jobs-see-offers').click();
     expect(rowBy(h.root, 'Android Senior').querySelector<HTMLElement>('.offer__report')!.hidden).toBe(true);
-    const runs = JSON.parse(window.localStorage.getItem(RUNS_KEY)!) as { listings: ScoredListing[] }[];
-    expect(runs.every((r) => r.listings.every((s) => s.report === undefined))).toBe(true);
+    expect(window.localStorage.getItem(RUNS_KEY)).toBeNull();
   });
 
   it('opening the history, "Préparer", and Nouvelle recherche also abort it', async () => {

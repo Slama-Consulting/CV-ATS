@@ -410,17 +410,18 @@ export const fr: Record<string, string> = {
 
   'ui.history.link': 'Historique',
   'ui.history.title': 'Historique',
-  'ui.history.privacy': 'Enregistré uniquement dans ce navigateur, sur cet appareil : aucun serveur ne le reçoit. Seuls sont gardés le CV réécrit, les scores, les défauts et l’intitulé de l’offre, jamais votre CV d’origine. Sur un ordinateur partagé, décochez ou effacez.',
+  'ui.history.privacy':
+    'Enregistré uniquement dans ce navigateur, sur cet appareil : aucun serveur ne le reçoit. Historique coché, chaque analyse garde le CV réécrit, les scores, les défauts et l’intitulé de l’offre. « Trouver des missions » ne garde que vos réglages de recherche (intitulés, contrat, tarif, télétravail, sites cochés et sites ajoutés). Jamais gardés : votre CV d’origine, ni le CV, les offres, les rapports et les dossiers de « Trouver des missions ». « Tout effacer » efface aussi les réglages de recherche. Sur un ordinateur partagé, décochez ou effacez.',
   'ui.history.enable': 'Enregistrer l’historique de mes analyses sur cet appareil',
   'ui.history.empty': 'Aucune analyse enregistrée pour l’instant. La prochaine apparaîtra ici.',
-  'ui.history.emptyOff': 'L’historique est désactivé : rien n’est enregistré.',
+  'ui.history.emptyOff': 'L’historique est désactivé : aucune analyse n’est enregistrée.',
   'ui.history.noOffer': 'Offre sans titre',
   'ui.history.scores': 'Score {before} → {after} sur 100 ({tag})',
   'ui.history.scoreOnly': 'Score {score} sur 100 ({tag}), sans CV réécrit',
   'ui.history.open': 'Ouvrir',
   'ui.history.remove': 'Supprimer',
   'ui.history.clear': 'Tout effacer',
-  'ui.history.clearConfirm': 'Effacer tout l’historique de ce navigateur ?',
+  'ui.history.clearConfirm': 'Effacer tout l’historique et les réglages de recherche de ce navigateur ?',
   'ui.history.back': 'Retour',
 
   'ui.editor.title': 'Modifier votre CV',

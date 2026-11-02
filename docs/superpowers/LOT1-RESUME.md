@@ -39,6 +39,7 @@ Arbitrages du journal (`.superpowers/sdd/2026-11-01-recherche-auto-dossiers-lot1
 - R9 : formulation des erreurs de source : refusé, page méconnaissable, délai dépassé.
 - R10 : l'événement `done` du moteur n'est pas transmis ; l'orchestrateur n'en émet qu'un, à la fin.
 - R11 : tableaux Markdown ajoutés au rendu (rapports), plafonnés à 20 colonnes, 2 000 cellules par tableau, 5 000 par document.
+- R12 (revue finale) : les recherches ne sont plus enregistrées dans le navigateur ; « Tout effacer » efface aussi les réglages de recherche ; le champ « Zone » est retiré.
 
 Choix du plan et du spec à relire :
 
@@ -46,12 +47,12 @@ Choix du plan et du spec à relire :
 - 50 annonces par source, 10 rapports automatiques, lettre de 350 à 420 mots, deux champs facultatifs par offre.
 - Les dossiers ne sont écrits qu'au clic sur « Préparer », avec le coût ; deux au plus en même temps ; « Réessayer » repaie les deux parties et garde celle déjà écrite.
 - LinkedIn en lien et collage seulement (tu ne t'y es pas opposé, question Q1).
-- Mémoire du navigateur : profil, sites ajoutés et 10 dernières recherches ; ni le CV, ni les dossiers.
+- Mémoire du navigateur : profil de recherche et sites ajoutés seulement (des réglages) ; ni le CV, ni les offres, ni les rapports, ni les dossiers (R12, vague finale). « Tout effacer » de l'Historique efface aussi ces réglages.
 
-Deux points que l'assistant a trouvés à la rédaction de la documentation, à trancher :
+Deux points trouvés à la rédaction de la documentation, réglés par la vague finale de corrections :
 
-- **La zone ne sert à rien.** Le champ est enregistré et transmis au moteur, mais ni le score, ni les rapports, ni le lecteur Free-Work ne l'utilisent.
-- **Les recherches enregistrées ne s'effacent pas depuis le site.** `cvpanel.search.*` n'est lié ni à l'interrupteur de l'historique ni à « Tout effacer ». Un rapport peut reprendre des faits du CV.
+- **La zone ne servait à rien.** Le champ « Zone » est retiré de l'écran 2. La valeur (« France » par défaut) reste dans le profil enregistré et est toujours transmise au moteur, qui ne s'en sert pas.
+- **Les recherches enregistrées ne s'effaçaient pas.** Les recherches ne sont plus enregistrées du tout (R12) : seuls le profil et les sites ajoutés restent, et « Tout effacer » les efface. Le code `src/search/store.ts` est gardé, non branché, pour le lot 2.
 
 ## Ce qui n'a jamais été fait en vrai
 

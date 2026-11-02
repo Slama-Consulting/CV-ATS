@@ -129,6 +129,42 @@ export function clearHistory(storage: Store): void {
   write(storage, []);
 }
 
+/** Every key of the "Find missions" tab (settings, added sites, and any older saved run). */
+export const SEARCH_KEY_PREFIX = 'cvpanel.search.';
+/** Written by earlier builds of lot 1; nothing writes or reads it any more. */
+const LEGACY_RUNS_KEY = 'cvpanel.search.runs';
+
+function searchKeys(s: Storage): string[] {
+  const keys: string[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const k = s.key(i);
+    if (k !== null && k.startsWith(SEARCH_KEY_PREFIX)) keys.push(k);
+  }
+  return keys;
+}
+
+/** True when the browser holds search settings that "Clear all" would erase. */
+export function hasSearchData(storage: Store): boolean {
+  try {
+    const s = storage();
+    return s ? searchKeys(s).length > 0 : false;
+  } catch {
+    return false;
+  }
+}
+
+/** "Clear all": the search settings and added sites go with the history. */
+export function clearSearchData(storage: Store): void {
+  try {
+    const s = storage();
+    if (!s) return;
+    // Collected first: removing while iterating shifts the indexes.
+    for (const k of searchKeys(s)) s.removeItem(k);
+  } catch {
+    // nothing to do
+  }
+}
+
 /** On unless the user turned it off. */
 export function historyEnabled(storage: Store): boolean {
   try {
@@ -143,7 +179,11 @@ export function setHistoryEnabled(storage: Store, on: boolean): void {
     const s = storage();
     if (!s) return;
     if (on) s.removeItem(HISTORY_ON_KEY);
-    else s.setItem(HISTORY_ON_KEY, '0');
+    else {
+      s.setItem(HISTORY_ON_KEY, '0');
+      // Turned off, nothing of a past search may stay behind (settings are not runs: they stay).
+      s.removeItem(LEGACY_RUNS_KEY);
+    }
   } catch {
     // nothing to do
   }

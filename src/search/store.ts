@@ -1,3 +1,6 @@
+// NOT WIRED in lot 1 (ruling R12): nothing in the app calls saveSearch or loadSearches, so no
+// search run is ever written to the browser. Kept, with its tests, for lot 2 (saved searches
+// with a screen to read and delete them, tied to the history toggle and "Clear all").
 // Saved searches, kept only in this browser's localStorage. Guarded access and
 // validation of everything read back, like src/ui/history.ts.
 import type { Lang } from '../types';

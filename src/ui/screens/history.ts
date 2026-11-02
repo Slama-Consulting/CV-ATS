@@ -25,7 +25,8 @@ function when(at: number): string {
   }
 }
 
-export function renderHistory(entries: HistoryEntry[], enabled: boolean, actions: HistoryActions): ScreenView {
+/** `searchData`: search settings are stored, so "Clear all" has something to erase even without entries. */
+export function renderHistory(entries: HistoryEntry[], enabled: boolean, searchData: boolean, actions: HistoryActions): ScreenView {
   const heading = h('h1', { id: 'history-heading', class: 'screen__title' }, t('ui.history.title'));
 
   const toggle = h('input', { id: 'history-on', type: 'checkbox', onchange: (e: Event) => actions.setEnabled((e.target as HTMLInputElement).checked) });
@@ -77,7 +78,7 @@ export function renderHistory(entries: HistoryEntry[], enabled: boolean, actions
     h('div', { class: 'screen__head' }, heading),
     settings,
     entries.length === 0 ? h('p', { id: 'history-empty', class: 'hint' }, t(enabled ? 'ui.history.empty' : 'ui.history.emptyOff')) : list,
-    h('div', { class: 'actions actions--end' }, entries.length > 0 ? clear : null, back),
+    h('div', { class: 'actions actions--end' }, entries.length > 0 || searchData ? clear : null, back),
   );
   return { el, heading };
 }
