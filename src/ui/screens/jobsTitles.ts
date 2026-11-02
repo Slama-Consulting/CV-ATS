@@ -1,6 +1,7 @@
 // Screen 2 of "find missions": the titles to search (proposed from the CV, checkable,
-// extendable), the criteria (contract, minimum rate, remote, zone), the sources and the
-// cost line. Nothing starts here except the "Confirm and start" button.
+// extendable), the criteria (contract, minimum rate, remote), the sources and the
+// cost line. The profile's zone has no control (K1): it is used by nothing yet; the stored
+// value is kept and still sent to the engine. Nothing starts here except the "Confirm and start" button.
 // Titles and site names may come from the CV, the model or the user: textContent only.
 import { t } from '../../i18n';
 import { defaultProfile } from '../../search/profile';
@@ -11,7 +12,6 @@ import type { AppState, JobsState, Msg, ScreenView } from '../state';
 
 export const MAX_TITLES = 10;
 export const MAX_TITLE_CHARS = 60;
-const MAX_ZONE_CHARS = 80;
 const MAX_RATE = 10_000;
 
 export type RemotePreset = 'strict' | 'default' | 'indifferent';
@@ -232,18 +232,6 @@ export function renderJobsTitles(state: AppState, actions: JobsTitlesActions): J
   );
   remote.value = current;
 
-  const zone = h('input', {
-    id: 'jobs-zone',
-    type: 'text',
-    class: 'field',
-    maxlength: MAX_ZONE_CHARS,
-    autocomplete: 'off',
-    value: p.zone,
-    oninput: () => {
-      p.zone = zone.value.slice(0, MAX_ZONE_CHARS);
-    },
-  });
-
   const criteria = h(
     'fieldset',
     { class: 'form-step' },
@@ -254,7 +242,6 @@ export function renderJobsTitles(state: AppState, actions: JobsTitlesActions): J
       field('jobs-contract', t('ui.jobs.contract.label'), contract),
       field('jobs-rate', t('ui.jobs.rate.label'), rate, t('ui.jobs.rate.hint')),
       field('jobs-remote', t('ui.jobs.remote.label'), remote, t('ui.jobs.remote.hint')),
-      field('jobs-zone', t('ui.jobs.zone.label'), zone, t('ui.jobs.zone.hint')),
     ),
   );
 

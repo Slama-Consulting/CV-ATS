@@ -368,20 +368,19 @@ describe('screen 2: titles and settings', () => {
     expect((h.runSearch.mock.calls[0]![1] as SearchInput).profile.remoteScale).toEqual(scale);
   });
 
-  it('contract, minimum rate and zone are saved exactly by the confirmation', async () => {
+  it('contract and minimum rate are saved exactly by the confirmation; the zone keeps its default', async () => {
     const h = mount();
     await toTitles(h);
     expect(window.localStorage.getItem(PROFILE_KEY)).toBeNull(); // arriving saves nothing
     choose($(h.root, '#jobs-contract'), 'cdi');
     type($(h.root, '#jobs-rate'), '550');
-    type($(h.root, '#jobs-zone'), '  Lyon ');
     expect(window.localStorage.getItem(PROFILE_KEY)).toBeNull();
     launch(h);
     await flush();
     const p = savedProfile();
     expect(p.contract).toBe('cdi');
     expect(p.minDailyRate).toBe(550);
-    expect(p.zone).toBe('Lyon');
+    expect(p.zone).toBe('France');
     const input = h.runSearch.mock.calls[0]![1] as SearchInput;
     expect(input.profile.contract).toBe('cdi');
     expect(input.profile.minDailyRate).toBe(550);
@@ -498,7 +497,7 @@ describe('screen 2: titles and settings', () => {
     const r = estimateSearchCostRangeEur(k.client, { pasteSources: 2, listings: 0, reports: 10, cvChars: CV_TEXT.length });
     expect(r.max).toBeGreaterThan(r.typical);
     expect($(k.root, '#jobs-cost').textContent).toBe(
-      `Coût estimé : environ ~${formatEur(r.typical, 'fr')}, jusqu’à ${formatEur(r.max, 'fr')} au maximum pour cette recherche (lecture des collages et rapports des meilleures offres), facturé sur votre compte Anthropic (estimation, pas un devis).`,
+      `Coût estimé : environ ${formatEur(r.typical, 'fr')}, jusqu’à ${formatEur(r.max, 'fr')} au maximum pour cette recherche (lecture des collages et rapports des meilleures offres), facturé sur votre compte Anthropic (estimation, pas un devis).`,
     );
   });
 
@@ -545,7 +544,6 @@ describe('screen 2: titles and settings', () => {
     choose($(h.root, '#jobs-contract'), 'any');
     choose($(h.root, '#jobs-remote'), 'strict');
     type($(h.root, '#jobs-rate'), '620');
-    type($(h.root, '#jobs-zone'), 'Lyon');
     onlySources(h, ['APEC', 'Upwork']);
     type($(h.root, '#jobs-site-url'), 'https://draft.example.com/?q={mots}');
     const titles = checkedTitles(h);
@@ -557,7 +555,6 @@ describe('screen 2: titles and settings', () => {
     expect($<HTMLSelectElement>(h.root, '#jobs-contract').value).toBe('any');
     expect($<HTMLSelectElement>(h.root, '#jobs-remote').value).toBe('strict');
     expect($<HTMLInputElement>(h.root, '#jobs-rate').value).toBe('620');
-    expect($<HTMLInputElement>(h.root, '#jobs-zone').value).toBe('Lyon');
     expect(checkedSources(h)).toEqual(['APEC', 'Upwork']);
     expect($<HTMLInputElement>(h.root, '#jobs-site-url').value).toBe('https://draft.example.com/?q={mots}');
     expect(h.runSearch).not.toHaveBeenCalled();
@@ -943,35 +940,37 @@ describe('fix round 1', () => {
     expect((h.runSearch.mock.calls[0]![1] as SearchInput).profile.sourceIds).toHaveLength(32);
   });
 
-  it('I2: an emptied zone stays empty (saved, sent to the search, shown again after Start over and after Back)', async () => {
-    const h = mount();
-    await toTitles(h);
-    type($(h.root, '#jobs-zone'), '');
-    launch(h);
-    await flush();
-    expect(savedProfile().zone).toBe('');
-    expect((h.runSearch.mock.calls[0]![1] as SearchInput).profile.zone).toBe('');
-    $<HTMLButtonElement>(h.root, '#jobs-restart').click();
-    expect($<HTMLInputElement>(h.root, '#jobs-zone').value).toBe('');
-    $<HTMLButtonElement>(h.root, '#jobs-back').click();
-    $<HTMLButtonElement>(h.root, '#jobs-continue').click();
-    await flush();
-    expect($<HTMLInputElement>(h.root, '#jobs-zone').value).toBe('');
-    h.app.destroy();
-    h.root.remove();
-    // A new visit reads the saved empty zone back.
-    const again = mount();
-    await toTitles(again);
-    expect($<HTMLInputElement>(again.root, '#jobs-zone').value).toBe('');
-  });
-
-  it('I2: the zone is passed to the engine request as typed, including empty', async () => {
+  it('K1: screen 2 has no zone control (EN too); the stored zone is kept, saved and sent to the search untouched', async () => {
+    window.localStorage.setItem(PROFILE_KEY, JSON.stringify({ zone: 'Lyon' }));
     const h = mount({ engine: { sources: [{ id: 'free-work', label: 'Free-Work' }] } });
     await toTitles(h);
-    type($(h.root, '#jobs-zone'), '');
+    expect(h.root.querySelector('#jobs-zone')).toBeNull();
+    expect($$(h.root, 'label').map((l) => l.textContent)).not.toContain('Zone');
+    expect(h.root.textContent).not.toContain('Ville, région ou pays.');
+    $<HTMLButtonElement>(h.root, '[data-lang="en"]').click();
+    expect(h.root.querySelector('#jobs-zone')).toBeNull();
+    expect(h.root.textContent).not.toContain('City, region or country.');
     launch(h);
     await flush();
-    expect((h.runSearch.mock.calls[0]![1] as SearchInput).profile.zone).toBe('');
+    expect(savedProfile().zone).toBe('Lyon');
+    expect((h.runSearch.mock.calls[0]![1] as SearchInput).profile.zone).toBe('Lyon');
+  });
+
+  it('the sources hint says that with a key the pasted text goes to the Claude API and is billed (FR and EN)', async () => {
+    const h = mount();
+    await toTitles(h);
+    const hint = () => $$(h.root, '.hint').map((e) => e.textContent).filter((x) => x?.includes('collage') || x?.includes('paste'));
+    expect(hint()).toContain('Les sites en « lien + collage » s’ouvrent dans un nouvel onglet : vous collez les résultats, le site les lit (avec une clé, via l’API Claude, payant).');
+    $<HTMLButtonElement>(h.root, '[data-lang="en"]').click();
+    expect(hint()).toContain('“Link + paste” sites open in a new tab: you paste the results, the site reads them (with a key, through the Claude API, billed).');
+  });
+
+  it('K1: without a stored profile the zone sent is the default "France"', async () => {
+    const h = mount();
+    await toTitles(h);
+    launch(h);
+    await flush();
+    expect((h.runSearch.mock.calls[0]![1] as SearchInput).profile.zone).toBe('France');
   });
 
   it('I3: without a key the jobs tab shows the one-listing-per-paste note, not the ATS banner; with a key neither', async () => {

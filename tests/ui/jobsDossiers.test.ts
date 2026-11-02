@@ -214,7 +214,7 @@ describe('arrival and layout', () => {
     $<HTMLButtonElement>(h.root, '#jobs-offers-prepare').click();
     expect(document.activeElement).toBe($(h.root, '#jobs-dossiers-heading'));
     expect($(h.root, '#jobs-dossiers-heading').textContent).toBe('Dossiers de candidature');
-    expect($(h.root, '#jobs-dossiers-lead').textContent).toBe('Rien n’est envoyé : vous relisez, corrigez, puis téléchargez.');
+    expect($(h.root, '#jobs-dossiers-lead').textContent).toBe('Rien n’est envoyé à l’employeur ni au site : vous relisez, corrigez, puis téléchargez.');
     expect(sections(h.root).map((s) => s.dataset.listingId)).toEqual(['a:1', "c'3"]);
     const first = sections(h.root)[0]!;
     const titleId = first.getAttribute('aria-labelledby')!;
@@ -270,7 +270,7 @@ describe('arrival and layout', () => {
     await toDossiers(h, ['Android Senior', 'Kotlin Lead']);
     const r = (n: number) => estimateDossierCostRangeEur(h.client, n, CV_TEXT.length);
     const line = (n: number) =>
-      `Coût estimé : environ ~${formatEur(r(n).typical, 'fr')}, jusqu’à ${formatEur(r(n).max, 'fr')} au maximum pour ${n} dossier(s) (CV adapté et lettre), facturé sur votre compte Anthropic.`;
+      `Coût estimé : environ ${formatEur(r(n).typical, 'fr')}, jusqu’à ${formatEur(r(n).max, 'fr')} au maximum pour ${n} dossier(s) (CV adapté et lettre), facturé sur votre compte Anthropic.`;
     expect($(h.root, '#jobs-dossiers-cost').textContent).toBe(line(2));
     const sec = sectionOf(h.root, 'a:1');
     expect($(sec, '.dossier__cost').textContent).toBe(line(1));

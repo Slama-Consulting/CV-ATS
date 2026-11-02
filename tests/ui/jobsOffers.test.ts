@@ -739,7 +739,7 @@ describe('in the app: arriving, keys, dossiers', () => {
     check(box(h.root, 'Archi'), true);
     const range = (n: number) => estimateDossierCostRangeEur(h.client, n, CV_TEXT.length);
     const line = (n: number) =>
-      `Coût estimé : environ ~${formatEur(range(n).typical, 'fr')}, jusqu’à ${formatEur(range(n).max, 'fr')} au maximum pour ${n} dossier(s) (CV adapté et lettre), facturé sur votre compte Anthropic.`;
+      `Coût estimé : environ ${formatEur(range(n).typical, 'fr')}, jusqu’à ${formatEur(range(n).max, 'fr')} au maximum pour ${n} dossier(s) (CV adapté et lettre), facturé sur votre compte Anthropic.`;
     expect($(h.root, '#jobs-offers-hint').textContent).toBe(line(1));
     check(box(h.root, 'Zèbre'), true);
     expect($(h.root, '#jobs-offers-hint').textContent).toBe(line(2));
@@ -824,7 +824,7 @@ describe('in the app: the on-demand report', () => {
     const r = estimateReportCostEur(h.client, CV_TEXT.length);
     expect(r.max).toBeGreaterThan(r.typical);
     expect($(region, '.offer__report-cost').textContent).toBe(
-      `Coût estimé : environ ~${formatEur(r.typical, 'fr')}, jusqu’à ${formatEur(r.max, 'fr')} au maximum pour ce rapport.`,
+      `Coût estimé : environ ${formatEur(r.typical, 'fr')}, jusqu’à ${formatEur(r.max, 'fr')} au maximum pour ce rapport.`,
     );
     expect($(region, '.offer__report-cost').textContent).not.toMatch(/appel/);
     $<HTMLButtonElement>(region, 'button').click();

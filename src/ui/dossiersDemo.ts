@@ -113,8 +113,8 @@ export function startDossiersDemo(): void {
     hasKey: () => hasKey,
     cost: (n) =>
       en
-        ? `Estimated cost: about ~EUR ${(n * 0.04).toFixed(2)}, up to EUR ${(n * 0.8).toFixed(2)} at most for ${n} dossier(s) (tailored CV and letter), billed to your Anthropic account.`
-        : `Coût estimé : environ ~${(n * 0.04).toFixed(2).replace('.', ',')} €, jusqu’à ${(n * 0.8).toFixed(2).replace('.', ',')} € au maximum pour ${n} dossier(s) (CV adapté et lettre), facturé sur votre compte Anthropic.`,
+        ? `Estimated cost: about EUR ${(n * 0.04).toFixed(2)}, up to EUR ${(n * 0.8).toFixed(2)} at most for ${n} dossier(s) (tailored CV and letter), billed to your Anthropic account.`
+        : `Coût estimé : environ ${(n * 0.04).toFixed(2).replace('.', ',')} €, jusqu’à ${(n * 0.8).toFixed(2).replace('.', ',')} € au maximum pour ${n} dossier(s) (CV adapté et lettre), facturé sur votre compte Anthropic.`,
     phase: (id) => phase.get(id) ?? 'idle',
     prepare: run,
     prepareAll: () => listings.forEach((s) => (dossiers[s.listing.id]!.status !== 'done' ? run(s.listing.id) : undefined)),

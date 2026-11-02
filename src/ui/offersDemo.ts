@@ -81,11 +81,11 @@ export function startOffersDemo(): void {
     hasKey: () => hasKey,
     sourceName: (id) => names[id] ?? id,
     now: () => Date.now(),
-    reportCost: () => (q.get('lang') === 'en' ? 'Estimated cost: about ~EUR 0.03, up to EUR 0.62 at most for this report.' : 'Coût estimé : environ ~0,03 €, jusqu’à 0,62 € au maximum pour ce rapport.'),
+    reportCost: () => (q.get('lang') === 'en' ? 'Estimated cost: about EUR 0.03, up to EUR 0.62 at most for this report.' : 'Coût estimé : environ 0,03 €, jusqu’à 0,62 € au maximum pour ce rapport.'),
     dossierCost: (n) =>
       q.get('lang') === 'en'
-        ? `Estimated cost: about ~EUR ${(n * 0.04).toFixed(2)}, up to EUR ${(n * 0.8).toFixed(2)} at most for ${n} dossier(s) (tailored CV and letter), billed to your Anthropic account.`
-        : `Coût estimé : environ ~${(n * 0.04).toFixed(2).replace('.', ',')} €, jusqu’à ${(n * 0.8).toFixed(2).replace('.', ',')} € au maximum pour ${n} dossier(s) (CV adapté et lettre), facturé sur votre compte Anthropic.`,
+        ? `Estimated cost: about EUR ${(n * 0.04).toFixed(2)}, up to EUR ${(n * 0.8).toFixed(2)} at most for ${n} dossier(s) (tailored CV and letter), billed to your Anthropic account.`
+        : `Coût estimé : environ ${(n * 0.04).toFixed(2).replace('.', ',')} €, jusqu’à ${(n * 0.8).toFixed(2).replace('.', ',')} € au maximum pour ${n} dossier(s) (CV adapté et lettre), facturé sur votre compte Anthropic.`,
     isPending: (id) => pending.has(id),
     reportError: () => undefined,
     generateReport: (id) => {
