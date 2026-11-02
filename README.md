@@ -69,6 +69,7 @@ Third tab. It looks for job listings that match your CV, scores them, and writes
 - **Always local, in the browser:** CV text extraction, title suggestions from the lexicon, the score rules, de-duplication, filters, the animation, the Markdown preview, the invention guard.
 - **Sent to Anthropic (`api.anthropic.com`), only with your key and only when a step needs it:** the CV text for "Refine with AI", for each report and for each dossier; the text of the listing for reports and dossiers; the pasted page for the paste-reading step (the CV is not part of that request). Each of these steps shows an estimated cost before it runs, in the form "about X, up to Y at most", billed to your Anthropic account. The figures are estimates built from fixed constants, not a quote.
 - **Sent to the local engine (your own computer, `127.0.0.1`), only if you start it:** the job titles, the chosen engine source, the per-source cap and the zone value stored in the profile ("France" by default; there is no control for it, see Known limits). Never the CV, never your key.
+- **With the optional browser extension:** it opens the search addresses and reads the text of the tabs it opened, inside your browser; that text goes to the same places as a pasted page (nothing, or `api.anthropic.com` with your key). The extension itself sends nothing anywhere.
 - **Sent to a job site:** only what you do yourself by opening a link (the keywords are in the address of the search page) and, for Free-Work, what the local engine requests from `free-work.com`. Nothing else leaves the browser.
 
 ### What is stored in the browser
@@ -107,6 +108,27 @@ npm run engine                                      # starts the engine
 The engine prints one line with its address (the session token is not printed). **Open the site at that address** (`http://127.0.0.1:8787/` by default), not from `npm run dev` or another server: the token is injected into the page that the engine serves, and the engine refuses any request without it. The token changes at each start. Details, limits and guard-rails: [engine/README.md](engine/README.md).
 
 What the reader does: at most 50 listings, 3 results pages, 1 second between two pages and 90 seconds per run; HTML only (images, fonts, media and stylesheets are blocked); only `free-work.com` is contacted; a clean browser with none of your cookies or profile, and no disguise of its identity; at the first anti-bot check, login wall, or 401, 403 or 429 answer, it stops without retrying. Keep volumes low.
+
+### Browser extension (optional): open all the searches, read the open tabs
+
+For the sites that the engine does not read (Malt, Welcome to the Jungle, Upwork, LinkedIn, Fiverr, Freelancer.com, APEC, Indeed, LeHibou, Comet, FreelanceRepublik, Crème de la Crème, Pylote), a small Chrome/Edge extension (`extension/`, Manifest V3) can replace the copy-and-paste: one click opens every ticked search in its own tab (like "open all bookmarks"); you log in and wait yourself; a second click reads the **visible text of the tabs the extension opened**, after a visible 10-second countdown, and hands it to the same step as a pasted page (the model extracts quote-grounded offers, or the local rules read one listing without a key). The result is labelled with the site. Without the extension the screen says so and everything works as before.
+
+**Install (once):** type `chrome://extensions` (or `edge://extensions`) in the address bar, turn on *Developer mode*, *Load unpacked*, choose the `extension/` folder. Then click the extension's icon and *Allow these sites* (the browser asks; access is optional and limited to the sites listed in `extension/manifest.json`). Open the panel from `http://127.0.0.1:8787/` (the engine), `http://localhost:5173/` (`npm run dev`) or `http://localhost:4173/` (`vite preview`). Chrome since version 137 no longer accepts a command-line `--load-extension`, so install it by hand as above.
+
+**What it does, and nothing more:**
+
+- It opens only the addresses the panel sends **if the extension's own table accepts them**: https, no port, no credentials, and the host AND the path must be in `SITE_TABLE` (`extension/lib/hosts.js`), i.e. the search/list pages of each site, never an account, message or profile page. The panel's list of sites is not trusted.
+- After your click on *Read the open tabs* it reads `document.body.innerText` (60,000 characters at most, the paste limit) of the tabs **it opened itself**, one after another. Before each read it checks again that the tab is still on an accepted host and path; otherwise the tab is reported as "no longer on the results page" and nothing is read.
+- It makes **no request of its own**, never navigates, clicks, scrolls, paginates, fills a form or logs in, never touches cookies or credentials, changes no user agent and does nothing against bot detection. Only the first results page you loaded in each tab is read. It does not close your tabs.
+- Page text is data: it only goes to the paste step, never to a prompt of the extension. A login or check page, an empty page, a page still loading, a closed tab, a missing permission or a failed read each has its own status on screen; none is counted as "0 offers", and the manual paste stays available for that site.
+- Messaging: a content script injected only on the pinned panel origins forwards `window.postMessage` requests to the background worker, which checks the sender's exact origin (scheme, host and port), the shape of every message, and that "open" and "arm" come with a recent user click. "Read" is refused unless "arm" was received in the last 5 minutes.
+- Permissions: `scripting` and `storage` (session) only; site access is `optional_host_permissions`, granted by you from the toolbar popup, one entry per allowed site. No `<all_urls>`, no `tabs`, no `cookies`.
+
+**To add the production address of the panel** (for example `https://me.github.io/*`): add it to `content_scripts[0].matches` in `extension/manifest.json` (the only place: the worker reads its allowed origins from there), then reload the extension. Add a site: one entry in `SITE_TABLE` and one in `optional_host_permissions` (a test checks that they agree). Sites you add by hand in the panel are not read by the extension (not in its table): paste them.
+
+**Limits.** The table paths of the sites whose search address is not verified (Malt, Fiverr, Welcome to the Jungle, Freelancer.com, LeHibou...) are the usual list pages and were **not checked on the live sites**. Tabs are read in the background (not brought to the front): a site that loads its results only when the tab is visible may come back empty. Sites can change their pages or terms; reading the pages you opened yourself in your own browser remains your responsibility.
+
+Tests: `npx vitest run tests/extension tests/search/extensionClient.test.ts tests/search/extensionSession.test.ts tests/ui/extensionScreen.test.ts` (fake `chrome` API; no browser). `extension/smoke/smoke.mjs` is a Playwright smoke test against a local page (no third-party site) that could **not** be run on the machine where it was written: see the manual checks.
 
 ## Quick start
 
@@ -228,5 +250,13 @@ Find missions (lot 1). None of these has been done:
 - [ ] **The engine on a machine where the drive letter of the project has another case** (for example `d:` against `D:`), since the engine serves `dist/` by path.
 - [ ] **A catalogue results page pasted for two sites** (for example Indeed and Upwork) with a key: offers must come out of the page, without invented ones.
 - [ ] **Licenses:** the project license and the GSAP license are still open (see above).
+
+Browser extension (lot 1). None of these has been done:
+
+- [ ] **Load the unpacked `extension/` in a real Chrome and a real Edge** (`chrome://extensions`, Developer mode, Load unpacked), click its icon and allow the sites, then run a search with "Open all searches" and "Read the open tabs". Check the 10-second countdown, one status per tab, Cancel, and that nothing is read before the click.
+- [ ] **Run `node extension/smoke/smoke.mjs`** on a machine where Playwright's Chromium can start with an extension (it failed to start in the environment where it was written; Chrome 137+ ignores `--load-extension`).
+- [ ] **Real sites, logged in:** Malt, Welcome to the Jungle, Upwork, LinkedIn, Indeed, APEC. For each: is the search address accepted by `SITE_TABLE`, is the text read the results list, is a login wall recognised, does a background tab load its results. Fix the paths in `extension/lib/hosts.js` accordingly.
+- [ ] **A results page with the real key:** the text of an opened tab, read by the extension, must give offers quoted from the page, none invented.
+- [ ] **Terms of each site** for reading pages you opened yourself in your browser (the extension is not a robot, but the decision is yours).
 
 Not part of lot 1 (lot 5): privacy policy and legal pages (GDPR) in French and English, terms of use, a production plan, the hosted relay and its rate limits.

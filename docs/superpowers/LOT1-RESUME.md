@@ -54,6 +54,14 @@ Deux points trouvés à la rédaction de la documentation, réglés par la vague
 - **La zone ne servait à rien.** Le champ « Zone » est retiré de l'écran 2. La valeur (« France » par défaut) reste dans le profil enregistré et est toujours transmise au moteur, qui ne s'en sert pas.
 - **Les recherches enregistrées ne s'effaçaient pas.** Les recherches ne sont plus enregistrées du tout (R12) : seuls le profil et les sites ajoutés restent, et « Tout effacer » les efface. Le code `src/search/store.ts` est gardé, non branché, pour le lot 2.
 
+## Extension navigateur (ajoutée à la fin du lot 1)
+
+Dossier `extension/` (Chrome/Edge, Manifest V3), client `src/search/extensionClient.ts`, session `src/search/extensionSession.ts`, bloc `src/ui/screens/extensionPanel.ts`. Elle ouvre les recherches des sites non lus par le moteur (un onglet chacun) puis, après un clic et un compte à rebours de 10 s, lit le texte visible des onglets qu'elle a ouverts et le donne au collage existant. Frontière convenue : aucune requête propre, aucun clic, défilement, formulaire ni connexion, aucun cookie.
+
+Deux corrections après revue de sécurité : (1) l'extension valide elle-même chaque adresse (hôte exact et préfixe de chemin, table `SITE_TABLE`) à l'ouverture et avant chaque lecture, et ne fait plus confiance à la liste de sites envoyée par le panel ; un onglet qui a quitté la page de résultats est signalé « navigated_away » et n'est pas lu ; (2) les origines du panel sont épinglées avec leur port (5173, 4173, 8787) et l'origine de l'expéditeur est comparée exactement. Pas de secret d'appairage : le surcroît de friction n'apporte pas grand-chose face à une origine épinglée, et il reste possible plus tard.
+
+Jamais fait en vrai : chargement dans un vrai Chrome/Edge, lecture d'un vrai site connecté, le test Playwright `extension/smoke/smoke.mjs` (Chromium de Playwright impossible à lancer ici, Chrome 137+ ignore `--load-extension`). Chemins de `SITE_TABLE` non vérifiés en direct pour les sites sans adresse de recherche vérifiée.
+
 ## Ce qui n'a jamais été fait en vrai
 
 Détail et cases à cocher : `README.md`, section « Manual checks before launch ».
