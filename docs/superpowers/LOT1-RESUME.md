@@ -1,0 +1,92 @@
+# Lot 1 : résumé pour Walid
+
+Branche `lot1-recherche` (issue de `master` au commit 3c99a27). Rien n'est fusionné ni poussé : la branche est laissée pour que tu la lises.
+Spec : `specs/2026-11-01-recherche-auto-dossiers-design.md`. Plan : `plans/2026-11-01-recherche-auto-dossiers-lot1.md`.
+
+## Ce que livre le lot 1
+
+Un troisième onglet, « Trouver des missions », en six écrans : CV, postes et réglages, recherche animée (avec collage), offres notées, choix, dossiers (CV adapté + lettre, éditables, export PDF).
+
+- Catalogue de 12 sites, ajout de tes propres sites (20 au plus), profil prérempli avec tes valeurs (freelance, 400 €/jour, télétravail partiel, France).
+- Score des offres par règles locales (compatibilité, télétravail, tarif), rapport A à G des 10 meilleures offres avec une clé.
+- Moteur local facultatif (`engine/`) : lit Free-Work, rien d'autre. Sans lui, liens et collage.
+- Rien n'est envoyé à un employeur ni à un site d'offres. Coût affiché avant chaque appel payant.
+- Crédits `career-ops` et `/hiring-panel` dans le pied de page et dans `THIRD_PARTY_NOTICES.md`.
+
+Résultat des vérifications automatiques : site 51 fichiers / 1190 tests, moteur 6 fichiers / 180 tests, `npm run build` et `tsc` du moteur sans erreur.
+
+## Ce que tu as décidé
+
+1. Le site sera mis en production pour tout le monde ; premier utilisateur : toi.
+2. Lot 1 sans API de sources d'offres (« juste le lot 1 pour le moment sans API »).
+3. Parcours en 6 écrans, validé sur la maquette ; l'écran 5 (choix) vit dans la même vue que la liste notée.
+4. Aucun envoi à un employeur, aucune invention dans les CV et lettres (`[À COMPLÉTER]`).
+5. Free-Work lu par le moteur local, pour ton usage personnel, le risque de ses CGU est le tien (2026-11-01). APEC reste exclu (ses CGU interdisent les robots).
+6. Ajout manuel de sites par l'utilisateur ; moteur local en option (« B et A »).
+7. L'animation est jugée par toi sur captures dans la conversation ; la branche est laissée pour lecture, sans fusion ni push.
+
+## Ce que l'assistant a décidé et que tu dois vérifier
+
+Arbitrages du journal (`.superpowers/sdd/2026-11-01-recherche-auto-dossiers-lot1/progress.md`) :
+
+- R1 : une tâche peut retirer `kind: 'engine'` d'un site dont les CGU interdisent ou laissent un doute (le lien reste).
+- R2 : `engine/` a son propre `package.json` ; ni le `tsconfig` ni `vitest` de la racine ne le voient.
+- R3 : `SceneState.rooms` élargi à `search`, `links`, `scoring` ; l'analyse n'a pas changé.
+- R4 : un site sans adresse de recherche vérifiée est livré sans `urlTemplate`, avec `homeUrl` (7 sites sur 12).
+- R5 : constat de la tâche 4 : aucun site n'était `engine` ; remplacé par ta décision R7 pour Free-Work.
+- R6 : le moteur est injecté dans l'orchestrateur ; sans lui, mode lien et collage.
+- R8 : la tâche 12 a été découpée en quatre livraisons relues séparément.
+- R9 : formulation des erreurs de source : refusé, page méconnaissable, délai dépassé.
+- R10 : l'événement `done` du moteur n'est pas transmis ; l'orchestrateur n'en émet qu'un, à la fin.
+- R11 : tableaux Markdown ajoutés au rendu (rapports), plafonnés à 20 colonnes, 2 000 cellules par tableau, 5 000 par document.
+
+Choix du plan et du spec à relire :
+
+- Règle de score : `fit = 1 + 4 × couverture`, télétravail selon l'échelle (5,0 / 4,5 / 4,0 / 3,5 / 3,0 / 1,0), tarif 5 / 4 / 3 / 1, poids 0,4 / 0,4 / 0,2 ; plafond 2,4 pour tarif sous le plancher, pas de télétravail, ou contrat salarié ; seuils 4,0 / 3,5 / 3,0.
+- 50 annonces par source, 10 rapports automatiques, lettre de 350 à 420 mots, deux champs facultatifs par offre.
+- Les dossiers ne sont écrits qu'au clic sur « Préparer », avec le coût ; deux au plus en même temps ; « Réessayer » repaie les deux parties et garde celle déjà écrite.
+- LinkedIn en lien et collage seulement (tu ne t'y es pas opposé, question Q1).
+- Mémoire du navigateur : profil, sites ajoutés et 10 dernières recherches ; ni le CV, ni les dossiers.
+
+Deux points que l'assistant a trouvés à la rédaction de la documentation, à trancher :
+
+- **La zone ne sert à rien.** Le champ est enregistré et transmis au moteur, mais ni le score, ni les rapports, ni le lecteur Free-Work ne l'utilisent.
+- **Les recherches enregistrées ne s'effacent pas depuis le site.** `cvpanel.search.*` n'est lié ni à l'interrupteur de l'historique ni à « Tout effacer ». Un rapport peut reprendre des faits du CV.
+
+## Ce qui n'a jamais été fait en vrai
+
+Détail et cases à cocher : `README.md`, section « Manual checks before launch ».
+
+- Lecture de Free-Work en direct (le moteur n'a vu que des pages enregistrées) et la page de résultats vides.
+- Appel au modèle depuis un navigateur avec une vraie clé (CORS, le risque principal du projet).
+- Impression PDF du CV adapté et de la lettre dans Chrome et Firefox ; animation sur téléphone réel et en mouvement réduit.
+- Moteur sur une machine où la lettre de lecteur n'a pas la même casse.
+- Licence du projet et licence GSAP : toujours ouvertes.
+
+## Ce qui reste pour les lots 2 à 5
+
+- **Lot 2 :** relais hébergé sans état (Cloudflare Workers + KV probable), sources du groupe A (Adzuna `fr`, offres à distance, EURES), ajout par flux RSS/Atom/JSON Feed ; doublons entre cabinets, ancienneté et statut d'une offre, légitimité, suivi des candidatures et relances.
+- **Lot 3 :** panel de relecteurs avant/après dans les dossiers, reformatage selon un modèle de CV.
+- **Lot 4 :** préparation d'entretien, négociation, analyse des lacunes récurrentes.
+- **Lot 5 :** préparation à la production : politique de confidentialité et mentions RGPD, licence du projet, licence GSAP, test de la clé réelle, limites de débit du relais, attributions des sources.
+
+## Commandes
+
+Depuis `D:\Mes Projets\cv\site-cv` :
+
+```bash
+npm ci                                              # une fois
+npm run dev                                         # site seul, liens et collage (pas de moteur)
+npm test                                            # tests du site
+npm run build                                       # type-check + dist/
+
+# Avec le moteur local (Free-Work)
+npm --prefix engine install                         # une fois
+npx --prefix engine playwright install chromium     # une fois
+npm run build
+npm run engine                                      # ouvrir l'adresse affichée, avec son jeton
+
+# Tests du moteur
+cd engine && npx vitest run && cd ..
+npx tsc --noEmit -p engine
+```
