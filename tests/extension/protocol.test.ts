@@ -44,16 +44,32 @@ describe('text cap and page classes', () => {
     expect(capText('abcdef', 5)).toEqual({ text: 'abcde', truncated: true });
     expect(capText(undefined as unknown as string, 5)).toEqual({ text: '', truncated: false });
   });
-  it('readPageText reads innerText only, capped', () => {
-    const g = globalThis as unknown as { document?: unknown };
+  it('readPageText reads innerText and the links of the page, capped', () => {
+    const g = globalThis as unknown as { document?: unknown; location?: unknown };
     const old = g.document;
-    g.document = { body: { innerText: 'x'.repeat(30) }, readyState: 'complete' };
+    const oldLocation = g.location;
+    const anchors = [
+      { href: 'https://www.malt.fr/project/1', innerText: ' Développeur\n Android ', getAttribute: () => null },
+      { href: 'https://other.example/x', innerText: 'Un lien vers ailleurs', getAttribute: () => null },
+      { href: 'https://www.malt.fr/project/2', innerText: '', getAttribute: (n: string) => (n === 'aria-label' ? 'Tech Lead Android' : null) },
+    ];
+    g.location = { hostname: 'www.malt.fr' };
+    g.document = { body: { innerText: 'x'.repeat(30) }, readyState: 'complete', querySelectorAll: () => anchors };
     try {
-      expect(readPageText(10)).toEqual({ text: 'x'.repeat(10), truncated: true, readyState: 'complete' });
-      g.document = { body: null, readyState: 'loading' };
-      expect(readPageText(10)).toEqual({ text: '', truncated: false, readyState: 'loading' });
+      expect(readPageText(10)).toEqual({
+        text: 'x'.repeat(10),
+        truncated: true,
+        readyState: 'complete',
+        links: [
+          { href: 'https://www.malt.fr/project/1', label: 'Développeur Android' },
+          { href: 'https://www.malt.fr/project/2', label: 'Tech Lead Android' },
+        ],
+      });
+      g.document = { body: null, readyState: 'loading', querySelectorAll: () => [] };
+      expect(readPageText(10)).toEqual({ text: '', truncated: false, readyState: 'loading', links: [] });
     } finally {
       g.document = old;
+      g.location = oldLocation;
     }
   });
   const long = 'Développeur Android freelance Paris 600 euros par jour remote. '.repeat(30);

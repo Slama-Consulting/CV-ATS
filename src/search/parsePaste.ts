@@ -9,6 +9,13 @@ export const MAX_PASTE_CHARS = 60000;
 /** max_tokens of the one request that reads a pasted page. */
 export const PASTE_MAX_TOKENS = 8000;
 
+/**
+ * Starts the links trailer the browser extension appends to a page it read
+ * ("address<TAB>label" per line). Same value as LINKS_MARK in extension/lib/text.js.
+ */
+export const LINKS_MARK = '=====CVPANEL-LIENS=====';
+const MAX_LINKS = 300;
+
 const MAX_OFFERS = 100;
 const MAX_TITLE_CHARS = 200;
 const MAX_COMPANY_CHARS = 120;
@@ -176,6 +183,66 @@ function offerFromReply(entry: unknown, sourceId: string, pasted: string): Listi
   };
 }
 
+export interface PageLink {
+  href: string;
+  label: string;
+}
+
+/** Separates the visible text from the links trailer (absent in a hand-made paste). */
+export function splitLinks(text: string): { body: string; links: PageLink[] } {
+  const at = text.lastIndexOf(LINKS_MARK);
+  if (at < 0) return { body: text, links: [] };
+  const links: PageLink[] = [];
+  for (const line of text.slice(at + LINKS_MARK.length).split('\n')) {
+    const tab = line.indexOf('\t');
+    if (tab <= 0) continue;
+    const href = line.slice(0, tab).trim();
+    const label = norm(line.slice(tab + 1));
+    if (!label || href.length > MAX_URL_CHARS) continue;
+    try {
+      if (new URL(href).protocol !== 'https:') continue;
+    } catch {
+      continue;
+    }
+    links.push({ href, label });
+    if (links.length === MAX_LINKS) break;
+  }
+  return { body: text.slice(0, at).trimEnd(), links };
+}
+
+/** Letters and digits only, accents removed: "Développeur  Python" and "developpeur python" compare equal. */
+function linkKey(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+const MIN_TITLE_KEY_CHARS = 6;
+const MIN_LABEL_KEY_CHARS = 12;
+
+/**
+ * The page link whose label names this offer, best match first: same words, label starting
+ * with the title, label containing it, title containing the label. A link serves one offer
+ * only, so two offers with the same title get the first and the second link in page order.
+ * No match: no link (never a guess).
+ */
+function linkFor(title: string, links: Array<PageLink & { key: string }>, used: Set<string>): string | undefined {
+  const t = linkKey(title);
+  if (t.length < MIN_TITLE_KEY_CHARS) return undefined;
+  const free = links.filter((l) => !used.has(l.href));
+  const hit =
+    free.find((l) => l.key === t) ??
+    free.find((l) => l.key.startsWith(`${t} `)) ??
+    free.find((l) => ` ${l.key} `.includes(` ${t} `)) ??
+    free.find((l) => l.key.length >= MIN_LABEL_KEY_CHARS && ` ${t} `.includes(` ${l.key} `));
+  if (!hit) return undefined;
+  used.add(hit.href);
+  return hit.href;
+}
+
 /**
  * Offers read by the model in a pasted search-results page. The text is untrusted:
  * capped, fenced, and every offer must quote the paste verbatim or it is dropped.
@@ -188,7 +255,12 @@ export async function parsePastedResults(
 ): Promise<Listing[]> {
   if (signal?.aborted) throw new AiError('network', 'aborted');
   if (typeof text !== 'string' || !text.trim()) return [];
-  const capped = capAtLine(text, MAX_PASTE_CHARS);
+  // The links trailer is matched here, by title; the model only sees the visible text.
+  const { body, links } = splitLinks(text);
+  if (!body.trim()) return [];
+  const keyed = links.map((l) => ({ ...l, key: linkKey(l.label) }));
+  const used = new Set<string>();
+  const capped = capAtLine(body, MAX_PASTE_CHARS);
   const raw = await client.complete({
     system: SYSTEM,
     user: fenceUntrusted('pasted_text', capped),
@@ -207,6 +279,10 @@ export async function parsePastedResults(
     const listing = offerFromReply(entry, sourceId, pasted);
     if (!listing || seen.has(listing.id)) continue;
     seen.add(listing.id);
+    if (!listing.url) {
+      const href = linkFor(listing.title, keyed, used);
+      if (href) listing.url = href;
+    }
     out.push(listing);
     if (out.length === MAX_OFFERS) break;
   }
@@ -288,7 +364,7 @@ function extractContract(text: string): Contract {
 export function parseSingleOffer(text: string, sourceId: string): Listing | undefined {
   try {
     if (typeof text !== 'string') return undefined;
-    const body = capAtLine(text, MAX_OFFER_CHARS).trim();
+    const body = capAtLine(splitLinks(text).body, MAX_OFFER_CHARS).trim();
     if (body.length < MIN_SINGLE_OFFER_CHARS) return undefined;
     const firstLine = body.split(/\r?\n/).map((l) => l.trim()).find((l) => l) ?? '';
     const title = norm(firstLine).slice(0, MAX_TITLE_CHARS).trim();

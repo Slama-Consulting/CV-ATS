@@ -8,6 +8,8 @@ export interface FakeTab {
   status: 'loading' | 'complete';
   text: string;
   readyState?: string;
+  /** The page's <a href> elements (address as the browser resolves it, visible label). */
+  links?: Array<{ href: string; label: string }>;
 }
 
 export interface FakeChrome {
@@ -74,13 +76,20 @@ export function makeChrome(opts: { granted?: 'all' | 'none' | string[] } = {}): 
         executed.push(target.tabId);
         const t = tabs.get(target.tabId);
         if (!t) throw new Error('No tab');
-        const g = globalThis as unknown as { document?: unknown };
+        const g = globalThis as unknown as { document?: unknown; location?: unknown };
         const old = g.document;
-        g.document = { body: { innerText: t.text }, readyState: t.readyState ?? 'complete' };
+        const oldLocation = g.location;
+        g.document = {
+          body: { innerText: t.text },
+          readyState: t.readyState ?? 'complete',
+          querySelectorAll: () => (t.links ?? []).map((l) => ({ href: l.href, innerText: l.label, getAttribute: () => null })),
+        };
+        g.location = { hostname: new URL(t.url).hostname };
         try {
           return [{ result: func(...args) }];
         } finally {
           g.document = old;
+          g.location = oldLocation;
         }
       },
     },

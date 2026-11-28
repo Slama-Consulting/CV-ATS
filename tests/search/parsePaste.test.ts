@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MAX_PASTE_CHARS, parsePastedResults, parseSingleOffer } from '../../src/search/parsePaste';
+import { LINKS_MARK, MAX_PASTE_CHARS, parsePastedResults, parseSingleOffer, splitLinks } from '../../src/search/parsePaste';
+import { LINKS_MARK as EXT_LINKS_MARK } from '../../extension/lib/text.js';
 import { AiError } from '../../src/types';
 import type { AiClient, CompleteOpts } from '../../src/ai/client';
 
@@ -523,5 +524,62 @@ describe('parseSingleOffer', () => {
     expect(parseSingleOffer(t, 's')!.id).toBe(a.id);
     expect(parseSingleOffer(t, 'autre')!.id).not.toBe(a.id);
     expect(parseSingleOffer(t.replace('Android', 'iOS'), 's')!.id).not.toBe(a.id);
+  });
+});
+
+describe('links of a page read by the extension', () => {
+  const trailer = (lines: string[]) => `\n\n${LINKS_MARK}\n${lines.join('\n')}\n`;
+  const B2 = { ...OFFER_B, title: 'Tech Lead Android' };
+
+  it('uses the same marker as the extension', () => {
+    expect(EXT_LINKS_MARK).toBe(LINKS_MARK);
+  });
+
+  it('gives an offer the link whose label is its title', async () => {
+    const { client, complete } = fakeClient({ offers: [OFFER_B] });
+    const text = PASTE + trailer(['https://example.com/nav\tToutes les offres Android', 'https://example.com/b\tTech Lead   Android']);
+    const [l] = await parsePastedResults(client, text, 'apec');
+    expect(l!.url).toBe('https://example.com/b');
+    // The model never sees the trailer.
+    expect(complete.mock.calls[0]![0].user).not.toContain(LINKS_MARK);
+    expect(complete.mock.calls[0]![0].user).not.toContain('https://example.com/b');
+  });
+
+  it('matches through accents, case and a longer label', async () => {
+    const { client } = fakeClient({ offers: [OFFER_A] });
+    const text = PASTE.replace('Lien : https://example.com/a', '') + trailer(['https://example.com/x\tDEVELOPPEUR ANDROID KOTLIN - Acme - Paris - Freelance']);
+    const [l] = await parsePastedResults(client, text, 'apec');
+    expect(l!.url).toBe('https://example.com/x');
+  });
+
+  it('keeps a link written in the text over the trailer', async () => {
+    const { client } = fakeClient({ offers: [OFFER_A] });
+    const [l] = await parsePastedResults(client, PASTE + trailer(['https://example.com/other\tDéveloppeur Android Kotlin']), 'apec');
+    expect(l!.url).toBe('https://example.com/a');
+  });
+
+  it('leaves an offer without link when no label names it', async () => {
+    const { client } = fakeClient({ offers: [OFFER_B] });
+    const [l] = await parsePastedResults(client, PASTE + trailer(['https://example.com/nav\tToutes les offres']), 'apec');
+    expect(l!.url).toBeUndefined();
+  });
+
+  it('never gives the same link to two offers', async () => {
+    const other = { ...B2, company: 'Initech', quote: 'Tech Lead Android chez Initech CDI 60k€ remote' };
+    const { client } = fakeClient({ offers: [OFFER_B, other] });
+    const text = `${PASTE}\nTech Lead Android chez Initech\nCDI 60k€ remote` + trailer(['https://example.com/1\tTech Lead Android', 'https://example.com/2\tTech Lead Android']);
+    const out = await parsePastedResults(client, text, 'apec');
+    expect(out.map((l) => l.url)).toEqual(['https://example.com/1', 'https://example.com/2']);
+  });
+
+  it('drops trailer entries that are not https addresses', () => {
+    const { body, links } = splitLinks(`page${trailer(['http://example.com/a\tPas chiffré du tout', 'javascript:alert(1)\tPiège à clic ici', 'https://example.com/ok\tUne offre correcte', 'sans tabulation'])}`);
+    expect(body).toBe('page');
+    expect(links).toEqual([{ href: 'https://example.com/ok', label: 'Une offre correcte' }]);
+  });
+
+  it('a single offer read without key ignores the trailer', () => {
+    const l = parseSingleOffer(`Développeur Android\nFreelance 500 €/j, télétravail complet, mission longue.${trailer(['https://example.com/b\tDéveloppeur Android'])}`, 'apec');
+    expect(l!.description).not.toContain(LINKS_MARK);
   });
 });

@@ -3,13 +3,13 @@
 // Boundary (agreed with the owner, do not widen):
 //  - it opens the tab addresses the panel sends, nothing else;
 //  - after the user's click on the panel ("arm"), it reads document.body.innerText of the
-//    tabs IT opened, nothing else;
+//    tabs IT opened, plus the addresses and labels of that page's own links, nothing else;
 //  - it makes no request of its own, never navigates, clicks, scrolls, fills a form,
 //    logs in, or touches cookies or credentials.
 
 import { allPermissionPatterns, checkPageUrl, matchesPanelOrigin, permissionPattern } from './hosts.js';
 import { LIMITS, PROTOCOL_VERSION, validateRequest } from './protocol.js';
-import { capText, classifyPage, readPageText } from './text.js';
+import { capText, classifyPage, linksBlock, readPageText } from './text.js';
 
 const STATE_KEY = 'cvpanel.session';
 
@@ -151,14 +151,17 @@ export function createHandler({ chrome, now = () => Date.now(), sleep = (ms) => 
     }
     if (!injected || typeof injected.text !== 'string') return tabResult(request.sourceId, 'failed');
 
-    const capped = capText(injected.text, LIMITS.maxTextChars);
+    // The links trailer rides after the text, inside the same size limit. The page is
+    // classified on its visible text alone.
+    const trailer = linksBlock(injected.links, tab.url);
+    const capped = capText(injected.text, LIMITS.maxTextChars - trailer.length);
     const status = classifyPage({ url: tab.url, text: capped.text });
     const chars = capped.text.trim().length;
     // The text travels only when it is a page worth reading; a wall or an empty page is a status.
     return tabResult(request.sourceId, status, {
       chars,
       truncated: capped.truncated || injected.truncated === true,
-      ...(status === 'read' ? { text: capped.text } : {}),
+      ...(status === 'read' ? { text: capped.text + trailer } : {}),
     });
   }
 

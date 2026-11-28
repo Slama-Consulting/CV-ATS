@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createHandler } from '../../extension/lib/handler.js';
 import { LIMITS } from '../../extension/lib/protocol.js';
+import { LINKS_MARK } from '../../extension/lib/text.js';
 import { makeChrome, PANEL_SENDER, type FakeChrome } from './fakeChrome';
 
 const RESULTS = 'Développeur Android freelance Paris 600 euros par jour télétravail complet mission de six mois. '.repeat(20);
@@ -260,6 +261,48 @@ describe('read', () => {
     };
     await s.send({ type: 'arm' });
     expect((await s.send({ type: 'read', sourceId: 'malt' })).status).toBe('read');
+  });
+
+  it('appends the links of the page itself, and only those', async () => {
+    const s = setup();
+    await openTwo(s);
+    s.fake.tabs.get(100)!.links = [
+      { href: 'https://www.malt.fr/project/123', label: 'Développeur   Android freelance' },
+      { href: 'https://evil.example/offer', label: 'Développeur Android ailleurs' },
+      { href: 'http://www.malt.fr/project/124', label: 'Sans chiffrement du tout' },
+      { href: 'https://www.malt.fr/project/125', label: 'Court' },
+      { href: 'https://www.malt.fr/project/123', label: 'Doublon de la première' },
+    ];
+    await s.send({ type: 'arm' });
+    const r = await s.send({ type: 'read', sourceId: 'malt' });
+    expect(r.status).toBe('read');
+    const trailer = r.text.slice(r.text.indexOf(LINKS_MARK));
+    expect(trailer).toBe(`${LINKS_MARK}\nhttps://www.malt.fr/project/123\tDéveloppeur Android freelance\n`);
+    expect(r.chars).toBe(RESULTS.trim().length);
+  });
+
+  it('keeps text and links inside the size limit', async () => {
+    const s = setup();
+    await openTwo(s);
+    const tab = s.fake.tabs.get(100)!;
+    tab.text = 'x '.repeat(LIMITS.maxTextChars);
+    tab.links = [{ href: 'https://www.malt.fr/project/123', label: 'Développeur Android freelance' }];
+    await s.send({ type: 'arm' });
+    const r = await s.send({ type: 'read', sourceId: 'malt' });
+    expect(r.text.length).toBe(LIMITS.maxTextChars);
+    expect(r.text.endsWith('\tDéveloppeur Android freelance\n')).toBe(true);
+  });
+
+  it('a wall page is still a wall, whatever its links', async () => {
+    const s = setup();
+    await openTwo(s);
+    const tab = s.fake.tabs.get(100)!;
+    tab.text = 'Connectez-vous pour voir les résultats.';
+    tab.links = [{ href: 'https://www.malt.fr/project/123', label: 'Développeur Android freelance' }];
+    await s.send({ type: 'arm' });
+    const r = await s.send({ type: 'read', sourceId: 'malt' });
+    expect(r.status).toBe('login_wall');
+    expect(r.text).toBeUndefined();
   });
 
   it('a script failure is failed, not empty', async () => {
