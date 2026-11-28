@@ -12,11 +12,14 @@ import { runPipeline, type PipelineEvent } from '../pipeline/pipeline';
 import { setSourceLabelResolver, type SearchSceneEvent } from '../scene/searchEvents';
 import { detectEngine, runEngineSearch, type EngineInfo } from '../search/engineClient';
 import { createExtensionClient, type ExtensionClient } from '../search/extensionClient';
+import { EtaTracker, type EtaReading } from '../search/eta';
 import { ExtensionSession, type ExtSource } from '../search/extensionSession';
 import { buildDossier, estimateDossierCostRangeEur, type Dossier } from '../dossier/dossier';
 import { estimateSearchCostRangeEur, runSearch, type SearchResult } from '../search/orchestrator';
+import { parsePastedResults, parseSingleOffer } from '../search/parsePaste';
 import { loadProfile, saveProfile, validateProfile } from '../search/profile';
 import { buildReport, estimateReportCostEur } from '../search/report';
+import { dedupe, scoreListing } from '../search/rules';
 import { DEFAULT_SOURCES, loadCustomSources, saveCustomSources, type LinkSource } from '../search/sources';
 import type { Listing } from '../search/types';
 import { estimateTitlesCostEur, suggestTitles, suggestTitlesWithAi } from '../search/titles';
@@ -71,6 +74,8 @@ export interface AppDeps {
   extension?: ExtensionClient;
   /** Visible wait before the open tabs are read (seconds). */
   extensionCountdownSeconds?: number;
+  /** Seconds a search waits, untouched, at the sites to open before skipping them by itself. */
+  pasteAutoSkipSeconds?: number;
   /** The evaluation report of one listing (screen 4, on demand). */
   buildReport?: typeof buildReport;
   /** The tailored CV and the letter of one listing (screen 6, on demand). */
@@ -165,6 +170,7 @@ function defaultDeps(): Required<AppDeps> {
     mountSearchScene: (root) => createSearchScene(root),
     extension: createExtensionClient(),
     extensionCountdownSeconds: 10,
+    pasteAutoSkipSeconds: 30,
     buildReport,
     buildDossier,
     now: () => Date.now(),
@@ -853,6 +859,21 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     };
   }
 
+  /** The "time left" line of a running search. An estimate from typical durations, never a promise. */
+  function etaLine(r: EtaReading): string {
+    if (r.done) return '';
+    const seconds = Math.ceil(r.ms / 1000);
+    const time =
+      seconds < 5
+        ? t('ui.jobs.eta.soon')
+        : seconds < 60
+          ? t('ui.jobs.eta.sec', { n: Math.ceil(seconds / 5) * 5 })
+          : t('ui.jobs.eta.min', { m: Math.floor(seconds / 60), s: Math.floor((seconds % 60) / 10) * 10 });
+    if (r.waiting) return t('ui.jobs.eta.waiting', { time });
+    if (r.overrun && seconds < 5) return t('ui.jobs.eta.overrun');
+    return t('ui.jobs.eta.remaining', { time });
+  }
+
   function endExtension(): void {
     extSession?.cancel();
     extSession = undefined;
@@ -884,6 +905,14 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
       if (target) sources.push({ id, label: s.label, href: target.href, home: target.home });
     }
     const attachers = new Set<(s: ExtensionSession) => void>();
+    // One click (or no action at all) lets the search go on without the remaining link sites.
+    let skipAll = false;
+    /** The user is working on the link sites: the search waits for them, no countdown. */
+    let interacted = false;
+    const touch = (): void => {
+      interacted = true;
+      v.stopAutoSkip();
+    };
 
     if (sources.length > 0) {
       void Promise.resolve()
@@ -905,7 +934,17 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
           extPanel = mountExtensionPanel(
             v.extRoot,
             { hasKey, granted: info.granted },
-            { open: () => void session.openAll(), read: () => void session.readAll(), stop: () => session.stopReading() },
+            {
+              open: () => {
+                touch();
+                void session.openAll();
+              },
+              read: () => {
+                touch();
+                void session.readAll();
+              },
+              stop: () => session.stopReading(),
+            },
           );
           extPanel.update(session.snapshot());
           for (const attach of attachers) attach(session);
@@ -936,7 +975,21 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
           signal.addEventListener('abort', onAbort, { once: true });
           attachers.add(attach);
           if (extSession) attach(extSession);
-          void v.askPaste(source, id, titlesForSource, manual.signal).then((value) => {
+          if (skipAll) {
+            // A text the extension already read still wins: its promise settles before this timer.
+            setTimeout(() => finish(null), 0);
+            return;
+          }
+          const options = {
+            skipAll: () => {
+              skipAll = true;
+            },
+            interacted: () => {
+              interacted = true;
+            },
+            ...(interacted ? {} : { autoSkipSeconds: deps.pasteAutoSkipSeconds }),
+          };
+          void v.askPaste(source, id, titlesForSource, manual.signal, options).then((value) => {
             if (settled) return;
             extSession?.release(id); // dealt with by hand: the tab is not read for it
             finish(value);
@@ -986,7 +1039,25 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     view = v;
     main.replaceChildren(v.el);
     setResolver(token, catalogue);
+    const lateCtl = new AbortController();
+    const engineIds = new Set(j.engine?.sources.map((x) => x.id) ?? []);
+    const eta = new EtaTracker(
+      {
+        engineSources: profile.sourceIds.filter((id) => engineIds.has(id) && catalogue.find((x) => x.id === id)?.kind === 'engine').length,
+        maxReports: profile.maxReports,
+        hasKey: client !== undefined,
+      },
+      deps.now(),
+    );
+    v.setEta(() => etaLine(eta.read(deps.now())));
+    let etaTimer: ReturnType<typeof setInterval> | undefined = setInterval(() => v.setEta(() => etaLine(eta.read(deps.now()))), 1000);
+    const stopEta = (): void => {
+      if (etaTimer !== undefined) clearInterval(etaTimer);
+      etaTimer = undefined;
+    };
     v.destroy = () => {
+      stopEta();
+      lateCtl.abort();
       v.closePaste();
       endExtension();
       searchScene?.destroy();
@@ -1007,8 +1078,54 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
     const ext = startExtension(v, catalogue, profile.sourceIds, profile.titles, client !== undefined, abort.signal, live);
 
     const emit = (e: SearchSceneEvent) => {
-      if (live()) searchScene?.handle(e);
+      if (!live()) return;
+      eta.handle(e, deps.now());
+      v.setEta(() => etaLine(eta.read(deps.now())));
+      searchScene?.handle(e);
     };
+
+    const showSummary = (result: SearchResult): void => {
+      const late = result.pasteSkipped.map((id) => ({ id, label: catalogue.find((x) => x.id === id)?.label ?? id }));
+      v.showSummary(
+        { ...summaryOf(result, catalogue, profile.titles), late },
+        { offers: result.listings.length > 0 ? () => show('offers') : undefined, restart: restartSearch, addLate: (id) => void addLate(result, id) },
+      );
+    };
+
+    /** A site skipped during the search, pasted afterwards: its offers join the list (local scoring, no report). */
+    async function addLate(result: SearchResult, id: string): Promise<void> {
+      const source = catalogue.find((x) => x.id === id);
+      const name = source?.label ?? id;
+      const gone = (): boolean => !live() || lateCtl.signal.aborted || state.screen !== 'searching';
+      v.setLateStatus(undefined);
+      const text = await v.askLatePaste(source, id, profile.titles, lateCtl.signal);
+      if (text === null || gone()) return;
+      v.setLateStatus(() => t('ui.jobs.late.reading', { source: name }));
+      let fresh: Listing[];
+      try {
+        if (client) fresh = await parsePastedResults(client, text, id, lateCtl.signal);
+        else {
+          const one = parseSingleOffer(text, id);
+          fresh = one ? [one] : [];
+        }
+      } catch {
+        if (!gone()) v.setLateStatus(() => t('ui.jobs.late.failed', { source: name }));
+        return;
+      }
+      if (gone()) return;
+      const known = new Set(result.listings.map((x) => x.listing.id));
+      const added = dedupe([...result.listings.map((x) => x.listing), ...fresh]).filter((l) => !known.has(l.id));
+      if (added.length > 0) {
+        result.listings.push(...added.map((listing) => ({ listing, rule: scoreListing(listing, j.cvText, profile) })));
+        // Same order as the orchestrator: score, then title by code unit.
+        result.listings.sort((a, b) => b.rule.score - a.rule.score || (a.listing.title < b.listing.title ? -1 : a.listing.title > b.listing.title ? 1 : 0));
+        result.pasteSkipped = result.pasteSkipped.filter((x) => x !== id);
+        j.listings = result.listings;
+        showSummary(result);
+      }
+      const n = added.length;
+      v.setLateStatus(() => t(n > 0 ? 'ui.jobs.late.added' : 'ui.jobs.late.none', { source: name, n }));
+    }
 
     Promise.resolve()
       .then(() =>
@@ -1039,10 +1156,8 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
           j.offersUi = freshOffersUi();
           reportErrors.clear();
           // R12: a search is never written to storage (listings and reports stay in memory).
-          v.showSummary(summaryOf(result, catalogue, profile.titles), {
-            offers: result.listings.length > 0 ? () => show('offers') : undefined,
-            restart: restartSearch,
-          });
+          stopEta();
+          showSummary(result);
           historyBtn.disabled = false;
         },
         () => {
@@ -1053,6 +1168,7 @@ export function createApp(root: HTMLElement, partial: Partial<AppDeps> = {}): { 
           searchScene?.destroy();
           searchScene = undefined;
           mountFresh();
+          stopEta();
           v.showFailed(restartSearch);
           historyBtn.disabled = false;
         },

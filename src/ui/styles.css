@@ -1947,3 +1947,15 @@ h1[tabindex='-1']:focus-visible {
     height: 420px;
   }
 }
+
+.jobs-eta {
+  display: inline-block;
+  margin: 12px 0 0;
+  padding: 6px 14px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: 999px;
+  background: var(--ui-card);
+  color: var(--ui-ink);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}

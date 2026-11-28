@@ -20,6 +20,18 @@ export interface SearchSummary {
   errors: SummaryError[];
   skipped: string[];
   reportErrors: number;
+  /** Skipped link sites that can still be pasted now, after the results. */
+  late?: { id: string; label: string }[];
+}
+
+/** How the paste panel of a running search lets the run go on without the user. */
+export interface PasteOptions {
+  /** "Skip all the remaining sites" was clicked, or the countdown ran out. */
+  skipAll(): void;
+  /** Seconds before the remaining sites are skipped by themselves; absent = no countdown. */
+  autoSkipSeconds?: number;
+  /** The user touched the panel: the countdown is over for this search. */
+  interacted(): void;
 }
 
 export interface JobsSearchView extends ScreenView {
@@ -27,10 +39,18 @@ export interface JobsSearchView extends ScreenView {
   /** Where the extension block (open all / read the tabs) is mounted; empty without it. */
   extRoot: HTMLElement;
   /** Shows the paste panel of one source; null = skipped, or the run was cancelled. */
-  askPaste(source: LinkSource | undefined, sourceId: string, titles: string[], signal: AbortSignal): Promise<string | null>;
+  askPaste(source: LinkSource | undefined, sourceId: string, titles: string[], signal: AbortSignal, opts?: PasteOptions): Promise<string | null>;
+  /** The same panel under the summary, for a site added after the results; null = closed. */
+  askLatePaste(source: LinkSource | undefined, sourceId: string, titles: string[], signal: AbortSignal): Promise<string | null>;
   /** Settles a pending paste with null and removes its panel. */
   closePaste(): void;
-  showSummary(s: SearchSummary, actions: { offers?: () => void; restart: () => void }): void;
+  /** Stops the countdown of the open paste panel, if any (the user is busy elsewhere on the screen). */
+  stopAutoSkip(): void;
+  /** The line "time left" under the title; an empty text hides it. */
+  setEta(text: () => string): void;
+  /** A status line under the summary (a late paste being read, or its outcome). */
+  setLateStatus(text: (() => string) | undefined): void;
+  showSummary(s: SearchSummary, actions: { offers?: () => void; restart: () => void; addLate?: (id: string) => void }): void;
   showFailed(restart: () => void): void;
   relabel(): void;
 }
@@ -63,14 +83,19 @@ export function renderJobsSearch(onCancel: () => void, hasKey: boolean): JobsSea
   const sceneRoot = h('div', { class: 'scene-host' });
   const extRoot = h('div', { class: 'ext-host' });
   const panel = h('div', { class: 'run-panel' });
+  const lateHost = h('div', { class: 'run-panel' });
+  const lateStatus = h('p', { id: 'jobs-late-status', class: 'hint', role: 'status', hidden: true });
+  const eta = h('p', { id: 'jobs-eta', class: 'jobs-eta', hidden: true });
   const cancel = h('button', { id: 'jobs-cancel', type: 'button', class: 'btn btn--ghost run-cancel', onclick: () => onCancel() });
   const el = h(
     'section',
     { class: 'screen screen--running screen--search', 'aria-labelledby': 'jobs-search-heading' },
-    h('div', { class: 'screen__head run-head' }, h('div', {}, heading, intro), cancel),
+    h('div', { class: 'screen__head run-head' }, h('div', {}, heading, intro, eta), cancel),
     sceneRoot,
     extRoot,
     panel,
+    lateStatus,
+    lateHost,
   );
 
   const labels: Array<() => void> = [];
@@ -94,13 +119,56 @@ export function renderJobsSearch(onCancel: () => void, hasKey: boolean): JobsSea
   label(intro, () => t('ui.jobs.search.lead'));
   label(cancel, () => t('ui.jobs.search.cancel'));
 
+  let etaText: () => string = () => '';
+  const applyEta = (): void => {
+    const text = etaText();
+    eta.textContent = text;
+    eta.hidden = text === '';
+  };
+  labels.push(applyEta);
+  function setEta(text: () => string): void {
+    etaText = text;
+    applyEta();
+  }
+
+  let lateText: (() => string) | undefined;
+  const applyLate = (): void => {
+    lateStatus.textContent = lateText ? lateText() : '';
+    lateStatus.hidden = !lateText;
+  };
+  labels.push(applyLate);
+  function setLateStatus(text: (() => string) | undefined): void {
+    lateText = text;
+    applyLate();
+  }
+
   let pending: (() => void) | undefined;
+  let stopCountdown: (() => void) | undefined;
 
   function closePaste(): void {
     pending?.();
   }
 
-  function askPaste(source: LinkSource | undefined, sourceId: string, titles: string[], signal: AbortSignal): Promise<string | null> {
+  function stopAutoSkip(): void {
+    stopCountdown?.();
+  }
+
+  function askPaste(source: LinkSource | undefined, sourceId: string, titles: string[], signal: AbortSignal, opts?: PasteOptions): Promise<string | null> {
+    return openPaste(panel, source, sourceId, titles, signal, opts);
+  }
+
+  function askLatePaste(source: LinkSource | undefined, sourceId: string, titles: string[], signal: AbortSignal): Promise<string | null> {
+    return openPaste(lateHost, source, sourceId, titles, signal, undefined);
+  }
+
+  function openPaste(
+    host: HTMLElement,
+    source: LinkSource | undefined,
+    sourceId: string,
+    titles: string[],
+    signal: AbortSignal,
+    opts: PasteOptions | undefined,
+  ): Promise<string | null> {
     closePaste(); // one panel at a time
     if (signal.aborted) return Promise.resolve(null);
     const name = source?.label ?? sourceId;
@@ -131,7 +199,13 @@ export function renderJobsSearch(onCancel: () => void, hasKey: boolean): JobsSea
       const analyze = h('button', { id: 'paste-analyze', type: 'button', class: 'btn btn--primary' });
       const skip = h('button', { id: 'paste-skip', type: 'button', class: 'btn btn--ghost' });
       plabel(analyze, () => t('ui.jobs.paste.analyze'));
-      plabel(skip, () => t('ui.jobs.paste.skip'));
+      plabel(skip, () => t(opts ? 'ui.jobs.paste.skip' : 'ui.jobs.paste.close'));
+      // A running search only: one click, or no action at all, lets it go on without the other sites.
+      const skipAll = opts ? h('button', { id: 'paste-skip-all', type: 'button', class: 'btn btn--ghost' }) : null;
+      if (skipAll) plabel(skipAll, () => t('ui.jobs.paste.skipAll'));
+      const auto = opts?.autoSkipSeconds ? h('p', { id: 'paste-auto', class: 'note note--warn', role: 'status' }) : null;
+      let secondsLeft = opts?.autoSkipSeconds ?? 0;
+      if (auto) plabel(auto, () => (secondsLeft > 0 ? t('ui.jobs.paste.auto', { n: secondsLeft }) : ''));
       const textLabel = h('label', { for: 'paste-text', class: 'label' });
       plabel(textLabel, () => t(hasKey ? 'ui.jobs.paste.label' : 'ui.jobs.paste.labelNoKey'));
 
@@ -140,10 +214,11 @@ export function renderJobsSearch(onCancel: () => void, hasKey: boolean): JobsSea
         { id: 'paste-panel', class: 'card paste-panel', 'aria-labelledby': 'paste-title' },
         title,
         link ? h('p', { class: 'paste-panel__link' }, link) : null,
+        auto,
         hint,
         h('div', { class: 'field-group' }, textLabel, text, count),
         msg,
-        h('div', { class: 'actions' }, analyze, skip),
+        h('div', { class: 'actions' }, analyze, skip, skipAll),
       );
 
       let settled = false;
@@ -152,15 +227,47 @@ export function renderJobsSearch(onCancel: () => void, hasKey: boolean): JobsSea
         settled = true;
         signal.removeEventListener('abort', onAbort);
         if (pending === settleNull) pending = undefined;
+        endCountdown();
         box.remove();
         resolve(v);
       };
+      let timer: ReturnType<typeof setInterval> | undefined;
+      const endCountdown = (): void => {
+        if (timer !== undefined) clearInterval(timer);
+        timer = undefined;
+        if (stopCountdown === endCountdown) stopCountdown = undefined;
+        secondsLeft = 0;
+        if (auto) auto.hidden = true;
+      };
+      /** The user is doing something with this panel: no countdown any more, for the whole search. */
+      const touched = (): void => {
+        if (timer === undefined) return;
+        endCountdown();
+        opts?.interacted();
+      };
+      if (auto && opts) {
+        stopCountdown = endCountdown;
+        timer = setInterval(() => {
+          secondsLeft--;
+          if (secondsLeft > 0) {
+            auto.textContent = t('ui.jobs.paste.auto', { n: secondsLeft });
+            return;
+          }
+          endCountdown();
+          opts.skipAll();
+          settle(null);
+        }, 1000);
+      }
+      link?.addEventListener('click', touched);
+      text.addEventListener('focus', touched);
+      text.addEventListener('paste', touched);
       const settleNull = () => settle(null);
       const onAbort = (): void => settle(null);
       signal.addEventListener('abort', onAbort, { once: true });
       pending = settleNull;
 
       text.addEventListener('input', () => {
+        touched();
         count.textContent = t('ui.jobs.paste.count', { n: fmt(text.value.length), max: fmt(MAX_PASTE_CHARS) });
         if (msgKey) {
           msgKey = '';
@@ -178,8 +285,12 @@ export function renderJobsSearch(onCancel: () => void, hasKey: boolean): JobsSea
         settle(v);
       });
       skip.addEventListener('click', () => settle(null));
+      skipAll?.addEventListener('click', () => {
+        opts?.skipAll();
+        settle(null);
+      });
 
-      panel.replaceChildren(box);
+      host.replaceChildren(box);
       title.setAttribute('tabindex', '-1');
       title.focus({ preventScroll: true });
       const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -187,10 +298,11 @@ export function renderJobsSearch(onCancel: () => void, hasKey: boolean): JobsSea
     });
   }
 
-  function showSummary(s: SearchSummary, actions: { offers?: () => void; restart: () => void }): void {
+  function showSummary(s: SearchSummary, actions: { offers?: () => void; restart: () => void; addLate?: (id: string) => void }): void {
     closePaste();
     extRoot.replaceChildren();
     cancel.hidden = true;
+    setEta(() => '');
     const msg = h('p', { id: 'jobs-summary-msg', class: 'run-done__msg' });
     label(msg, () => (s.count > 0 ? t('ui.jobs.summary.done', { n: s.count }) : t('ui.jobs.summary.none')));
     const box = h('div', { id: 'jobs-summary', class: 'card run-done jobs-summary', role: 'status' }, msg);
@@ -219,6 +331,19 @@ export function renderJobsSearch(onCancel: () => void, hasKey: boolean): JobsSea
       label(rep, () => t('ui.jobs.summary.reportErrors', { n: s.reportErrors }));
       box.appendChild(rep);
     }
+    if (actions.addLate && s.late && s.late.length > 0) {
+      const lateTitle = h('h2', { class: 'card__title' });
+      label(lateTitle, () => t('ui.jobs.late.title'));
+      const lateHint = h('p', { class: 'hint' });
+      label(lateHint, () => t('ui.jobs.late.hint'));
+      const list = h('div', { id: 'jobs-late', class: 'actions' });
+      for (const site of s.late) {
+        const add = h('button', { type: 'button', class: 'btn btn--ghost jobs-late__add', 'data-source': site.id, onclick: () => actions.addLate!(site.id) });
+        label(add, () => t('ui.jobs.late.add', { source: site.label }));
+        list.appendChild(add);
+      }
+      box.append(lateTitle, lateHint, list);
+    }
     const buttons = h('div', { class: 'actions' });
     let first: HTMLButtonElement | undefined;
     if (actions.offers) {
@@ -239,6 +364,7 @@ export function renderJobsSearch(onCancel: () => void, hasKey: boolean): JobsSea
     closePaste();
     extRoot.replaceChildren();
     cancel.hidden = true;
+    setEta(() => '');
     const msg = h('p', { id: 'jobs-failed', class: 'form-error' });
     const btn = h('button', { id: 'jobs-restart', type: 'button', class: 'btn btn--ghost', onclick: restart });
     label(msg, () => t('ui.jobs.failed'));
@@ -253,7 +379,11 @@ export function renderJobsSearch(onCancel: () => void, hasKey: boolean): JobsSea
     sceneRoot,
     extRoot,
     askPaste,
+    askLatePaste,
     closePaste,
+    stopAutoSkip,
+    setEta,
+    setLateStatus,
     showSummary,
     showFailed,
     relabel() {
