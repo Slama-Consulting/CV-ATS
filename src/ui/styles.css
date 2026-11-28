@@ -355,7 +355,7 @@ h1[tabindex='-1']:focus-visible {
   height: 480px;
   margin: -240px 0 0 -450px;
   transform-style: preserve-3d;
-  transform: rotateX(58deg) rotateZ(-38deg) scale(0.6);
+  transform: rotateX(58deg) rotateZ(-38deg) scale(var(--h3-scale, 0.52));
 }
 .h3-slab {
   position: absolute;
@@ -1461,8 +1461,10 @@ h1[tabindex='-1']:focus-visible {
     grid-template-columns: 1fr 1.15fr;
     padding: 40px 44px;
   }
+  /* The floor's footprint is about 1004px x scale: keep it inside its column. */
   .hero3d {
-    height: 440px;
+    --h3-scale: 0.4;
+    height: 340px;
   }
   .workspace {
     max-width: 820px;
@@ -1932,3 +1934,16 @@ h1[tabindex='-1']:focus-visible {
 .ext-panel__tabs li { padding: 0.15rem 0; }
 .ext-panel__statusrow { display: flex; gap: 0.75rem; align-items: baseline; }
 .ext-panel__count { font-variant-numeric: tabular-nums; font-weight: 700; }
+
+@media (min-width: 1000px) {
+  .hero3d {
+    --h3-scale: 0.46;
+    height: 380px;
+  }
+}
+@media (min-width: 1120px) {
+  .hero3d {
+    --h3-scale: 0.52;
+    height: 420px;
+  }
+}
